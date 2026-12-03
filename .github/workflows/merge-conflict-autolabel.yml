@@ -3,18 +3,22 @@ on:
   push:
     branches:
       - main
-  pull_request_target:
-    types: [synchronize]
+  schedule:
+    - cron: '*/30 * * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   triage:
     runs-on: ubuntu-latest
     steps:
-      - uses: eps1lon/actions-label-merge-conflict@v3.1.0
+      - uses: eps1lon/actions-label-merge-conflict@0273be72a0bbd58fcd71d0d6c02c209b50d1e5e1 # v3.1.0
         continue-on-error: true  # Don’t mark PRs as failing because this errs
         with:
           dirtyLabel: "💥 Merge Conflicts"
