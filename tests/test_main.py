@@ -480,6 +480,38 @@ async def test_product_key(with_sample, client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("hierarchy", [False, True], ids=["exact", "hierarchy"])
+@pytest.mark.parametrize(
+    "plain_key_exists", [False, True], ids=["only-hyphenated", "distinct-keys"]
+)
+async def test_product_key_preserves_hyphens(
+    client, auth_tokens, hierarchy, plain_key_exists
+):
+    tags = {"material-type": "hyphenated", "material-type:source": "hyphen-child"}
+    if plain_key_exists:
+        tags.update({"materialtype": "plain", "materialtype:source": "plain-child"})
+    for key, value in tags.items():
+        response = client.post(
+            "/product",
+            headers={"Authorization": "Bearer foo__Utest-token"},
+            json={"product": BARCODE_1, "k": key, "v": value},
+        )
+        assert response.status_code == 200
+
+    key = "material-type*" if hierarchy else "material-type"
+    response = client.get(f"/product/{BARCODE_1}/{key}")
+    assert response.status_code == 200
+    data = response.json()
+    if hierarchy:
+        assert [(tag["k"], tag["v"]) for tag in data] == [
+            ("material-type", "hyphenated"),
+            ("material-type:source", "hyphen-child"),
+        ]
+    else:
+        assert (data["k"], data["v"]) == ("material-type", "hyphenated")
+
+
+@pytest.mark.asyncio
 async def test_key_stripped_on_get(with_sample, client):
     response = client.get(f"/product/{BARCODE_1}/ color  ")
     assert response.status_code == 200
@@ -670,6 +702,153 @@ async def test_get_unique_values_with_filter(with_sample, client):
     response = client.get("/values/color?q=ed")
     assert response.status_code == 200
     assert response.json() == [{"v": "red", "product_count": 2}]
+
+
+# samples with LIKE-special characters (% _ \) in keys and values,
+# to check that the q search filters match them literally
+SEARCH_SAMPLES = [
+    {
+        "product": BARCODE_1,
+        "k": "recipe",
+        "v": "100% juice",
+        "owner": "",
+        "version": 1,
+        "editor": "foo",
+        "comment": "",
+    },
+    {
+        "product": BARCODE_2,
+        "k": "recipe",
+        "v": "1000 juice",
+        "owner": "",
+        "version": 1,
+        "editor": "foo",
+        "comment": "",
+    },
+    {
+        "product": BARCODE_1,
+        "k": "color",
+        "v": "green",
+        "owner": "",
+        "version": 1,
+        "editor": "foo",
+        "comment": "",
+    },
+    {
+        "product": BARCODE_2,
+        "k": "color",
+        "v": "red",
+        "owner": "",
+        "version": 1,
+        "editor": "foo",
+        "comment": "",
+    },
+    {
+        "product": BARCODE_3,
+        "k": "color",
+        "v": "re_d",
+        "owner": "",
+        "version": 1,
+        "editor": "foo",
+        "comment": "",
+    },
+    {
+        "product": BARCODE_1,
+        "k": "note_path",
+        "v": "a\\b",
+        "owner": "",
+        "version": 1,
+        "editor": "foo",
+        "comment": "",
+    },
+    {
+        "product": BARCODE_2,
+        "k": "note_path",
+        "v": "ab",
+        "owner": "",
+        "version": 1,
+        "editor": "foo",
+        "comment": "",
+    },
+]
+
+
+@pytest.fixture
+def with_search_sample(event_loop):
+    event_loop.run_until_complete(_with_search_sample())
+
+
+async def _with_search_sample():
+    async with db.transaction():
+        await create_data(SEARCH_SAMPLES)
+
+
+@pytest.mark.asyncio
+async def test_keys_list_search_percent_is_literal(with_search_sample, client):
+    # no key contains a literal '%': an unescaped pattern would return all keys
+    response = client.get("/keys", params={"q": "%"})
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+@pytest.mark.asyncio
+async def test_keys_list_search_underscore_is_literal(with_search_sample, client):
+    # only the note_path key contains a literal '_'
+    response = client.get("/keys", params={"q": "_"})
+    assert response.status_code == 200
+    assert response.json() == [{"k": "note_path", "count": 2, "values": 2}]
+
+
+@pytest.mark.asyncio
+async def test_keys_list_search_substring_unchanged(with_search_sample, client):
+    response = client.get("/keys", params={"q": "rec"})
+    assert response.status_code == 200
+    assert response.json() == [{"k": "recipe", "count": 2, "values": 2}]
+
+
+@pytest.mark.asyncio
+async def test_get_unique_values_search_percent_is_literal(with_search_sample, client):
+    response = client.get("/values/recipe", params={"q": "100%"})
+    assert response.status_code == 200
+    assert response.json() == [{"v": "100% juice", "product_count": 1}]
+
+    response = client.get("/values/recipe", params={"q": "%"})
+    assert response.status_code == 200
+    assert response.json() == [{"v": "100% juice", "product_count": 1}]
+
+
+@pytest.mark.asyncio
+async def test_get_unique_values_search_underscore_is_literal(
+    with_search_sample, client
+):
+    # green and red both contain "re" + one character, only re_d contains "re_"
+    response = client.get("/values/color", params={"q": "re_"})
+    assert response.status_code == 200
+    assert response.json() == [{"v": "re_d", "product_count": 1}]
+
+
+@pytest.mark.asyncio
+async def test_get_unique_values_search_backslash_is_literal(
+    with_search_sample, client
+):
+    response = client.get("/values/note_path", params={"q": "a\\b"})
+    assert response.status_code == 200
+    assert response.json() == [{"v": "a\\b", "product_count": 1}]
+
+    response = client.get("/values/note_path", params={"q": "\\"})
+    assert response.status_code == 200
+    assert response.json() == [{"v": "a\\b", "product_count": 1}]
+
+
+@pytest.mark.asyncio
+async def test_get_unique_values_search_substring_unchanged(with_search_sample, client):
+    response = client.get("/values/recipe", params={"q": "100"})
+    assert response.status_code == 200
+    data = sorted(response.json(), key=lambda d: d["v"])
+    assert data == [
+        {"v": "100% juice", "product_count": 1},
+        {"v": "1000 juice", "product_count": 1},
+    ]
 
 
 @pytest.mark.asyncio
@@ -1250,3 +1429,125 @@ async def test_get_user_info_authenticated(client, auth_tokens):
     assert isinstance(data["admin"], bool)
     assert isinstance(data["moderator"], bool)
     assert isinstance(data["user"], bool)
+
+
+@pytest.fixture
+def moderator_headers(auth_tokens, event_loop):
+    async def set_moderator():
+        async with db.transaction():
+            await db.db_exec(
+                "UPDATE auth SET moderator = true WHERE user_id = %s", ("foo",)
+            )
+
+    event_loop.run_until_complete(set_moderator())
+    return {"Authorization": "Bearer foo__Utest-token"}
+
+
+async def property_rows():
+    async with db.transaction():
+        cur, _ = await db.db_exec(
+            "SELECT product, k, v, version, owner, editor FROM folksonomy ORDER BY product, k, owner"
+        )
+        return await cur.fetchall()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["old_property", "new_property"])
+@pytest.mark.parametrize("invalid", ["", "   ", "INVALID KEY!", "bad::key", "bad/key"])
+async def test_property_rename_rejects_invalid_names_without_changes(
+    with_sample, client, moderator_headers, field, invalid
+):
+    before = await property_rows()
+    payload = {"old_property": "color", "new_property": "colour"}
+    payload[field] = invalid
+    response = client.post(
+        "/admin/property/rename", json=payload, headers=moderator_headers
+    )
+    assert response.status_code == 422, response.text
+    assert await property_rows() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("padded", [False, True])
+async def test_property_rename_normalizes_names_and_preserves_valid_syntax(
+    with_sample, client, moderator_headers, padded
+):
+    before = await property_rows()
+    old, new = "color", "material-type:main_1"
+    payload = {"old_property": old, "new_property": new}
+    if padded:
+        payload = {key: f" {value} " for key, value in payload.items()}
+    response = client.post(
+        "/admin/property/rename", json=payload, headers=moderator_headers
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["renamed_products"] == 3
+    assert response.json()["conflicting_products_resolved"] == 0
+    expected = sorted(
+        (product, new, value, version + 1, owner, "foo")
+        if key == old and owner == ""
+        else (product, key, value, version, owner, editor)
+        for product, key, value, version, owner, editor in before
+    )
+    assert sorted(await property_rows()) == expected
+
+
+@pytest.mark.asyncio
+async def test_property_rename_rejects_same_normalized_name(
+    with_sample, client, moderator_headers
+):
+    before = await property_rows()
+    response = client.post(
+        "/admin/property/rename",
+        json={"old_property": " color ", "new_property": "color"},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 422, response.text
+    assert await property_rows() == before
+
+
+@pytest.mark.asyncio
+async def test_property_rename_normalizes_names_before_resolving_conflicts(
+    with_sample, client, moderator_headers
+):
+    old, new = "color", "material-type:main_1"
+    async with db.transaction():
+        await create_data(
+            [
+                {
+                    "product": BARCODE_1,
+                    "k": new,
+                    "v": "blue",
+                    "owner": "",
+                    "version": 1,
+                    "editor": "bar",
+                    "comment": "",
+                },
+                {
+                    "product": BARCODE_1,
+                    "k": old,
+                    "v": "private color",
+                    "owner": "foo",
+                    "version": 1,
+                    "editor": "foo",
+                    "comment": "",
+                },
+            ]
+        )
+    before = await property_rows()
+    response = client.post(
+        "/admin/property/rename",
+        json={"old_property": f" {old} ", "new_property": f" {new} "},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["renamed_products"] == 2
+    assert response.json()["conflicting_products_resolved"] == 1
+    expected = sorted(
+        (product, new, value, version + 1, owner, "foo")
+        if key == old and owner == ""
+        else (product, key, value, version, owner, editor)
+        for product, key, value, version, owner, editor in before
+        if not (product == BARCODE_1 and key == old and owner == "")
+    )
+    assert sorted(await property_rows()) == expected
