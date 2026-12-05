@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.4.0](https://github.com/openfoodfacts/folksonomy_api/compare/v1.3.0...v1.4.0) (2026-12-05)
+
+
+### Features
+
+* adds ids as query param for getting specific product with key ([#330](https://github.com/openfoodfacts/folksonomy_api/issues/330)) ([5aedfb9](https://github.com/openfoodfacts/folksonomy_api/commit/5aedfb9b74d63cc26e1c847099435dba570a5f94))
+* different keys product ids ([#333](https://github.com/openfoodfacts/folksonomy_api/issues/333)) ([d0ff72a](https://github.com/openfoodfacts/folksonomy_api/commit/d0ff72af504a9bce025d4ba90dab4a71c2b7dd09))
+* make PostgreSQL port configurable ([#374](https://github.com/openfoodfacts/folksonomy_api/issues/374)) ([2392e24](https://github.com/openfoodfacts/folksonomy_api/commit/2392e249a2929e2dde6da8a48ec84822ce1c737d))
+
+
+### Bug Fixes
+
+* allow_methods must be explicit with allow_credentials ([#303](https://github.com/openfoodfacts/folksonomy_api/issues/303)) ([88de97e](https://github.com/openfoodfacts/folksonomy_api/commit/88de97e2d7ffb1117bfe09824812886f1d62477a))
+* **deps:** update certifi to address CA compromise ([cbd0762](https://github.com/openfoodfacts/folksonomy_api/commit/cbd0762071222b1c5ca3687167ef8fd6e70d4039))
+* **deps:** update FastAPI and Starlette ([5cbb903](https://github.com/openfoodfacts/folksonomy_api/commit/5cbb9037986d7932fd9a8563707fd115dc4cb3c1))
+* **deps:** update filelock ([da18482](https://github.com/openfoodfacts/folksonomy_api/commit/da184828391a3cd498694b0d3191f685005692f3))
+* escape LIKE wildcards in /keys and /values search filters ([#395](https://github.com/openfoodfacts/folksonomy_api/issues/395)) ([29a68ce](https://github.com/openfoodfacts/folksonomy_api/commit/29a68ce135a64c70f73cf62fd217bf943e417fb0))
+* preserve hyphens in product property lookups ([#391](https://github.com/openfoodfacts/folksonomy_api/issues/391)) ([56bcae9](https://github.com/openfoodfacts/folksonomy_api/commit/56bcae97e62fadcf3456ffc821e1091b9f447450))
+* reject negative limits when listing property values ([#387](https://github.com/openfoodfacts/folksonomy_api/issues/387)) ([328cb16](https://github.com/openfoodfacts/folksonomy_api/commit/328cb16f3d0733b212483d3c1ce64625e49fa6ee))
+* Update merge conflict auto-labeling action and config ([9cf9540](https://github.com/openfoodfacts/folksonomy_api/commit/9cf9540f3cb9f670adff241468c8ed31a6775ef2))
+* use configured auth server instead of request Host header ([#405](https://github.com/openfoodfacts/folksonomy_api/issues/405)) ([ea2fe7e](https://github.com/openfoodfacts/folksonomy_api/commit/ea2fe7e858d195d6df876b40d9dd6d38f94f708f))
+* validate property names before moderator renames ([#393](https://github.com/openfoodfacts/folksonomy_api/issues/393)) ([e8bd7c8](https://github.com/openfoodfacts/folksonomy_api/commit/e8bd7c8be2cdf3d94c53fe3ff24115aa42ad987c))
+
 ## [1.3.0](https://github.com/openfoodfacts/folksonomy_api/compare/v1.2.2...v1.3.0) (2025-08-13)
 
 
