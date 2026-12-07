@@ -52,7 +52,7 @@ The project uses pre-commit hooks to automatically handle:
 To manually run all hooks:
 
 ```bash
-poetry run pre-commit run --all-files
+uv run pre-commit run --all-files
 ```
 
 **Note**: Our CI pipeline runs these same checks on all PRs. Ensuring your code passes them locally will make your PR easier and faster to merge!
