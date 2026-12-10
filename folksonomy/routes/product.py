@@ -35,6 +35,10 @@ async def product_list(
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, v = strip_property_kv(k, v)
+    if not k:
+        # `k` is a required parameter: an empty (or whitespace-only) value
+        # would otherwise match every tag, dumping the whole table
+        raise HTTPException(status_code=422, detail="k must be a non-empty string")
     where, params = build_property_filter(owner, k, v)
 
     # Add product ID filter if code is provided
