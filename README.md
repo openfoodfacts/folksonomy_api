@@ -28,7 +28,7 @@ You should create unit tests for each new feature or API change (see [test_main.
 To run tests, simply launch:
 
 ```bash
-PYTHONASYNCIODEBUG=1 poetry run pytest tests/ folksonomy/
+PYTHONASYNCIODEBUG=1 uv run pytest tests/ folksonomy/
 ```
 
 - The `PYTHONASYNCIODEBUG=1` environment variable is important to ensure there are no pending asyncio tasks (a sign of potential issues).
@@ -100,13 +100,13 @@ Change your local openfoodfacts-server instance to use your local folksonomy_api
 
 ## Configuration
 
-The Docker setup uses environment variables defined in `docker-compose.yml`.
+The Docker setup reads its environment variables from `.env` (see `.env.example`).
 You can modify these as needed:
 
 - `POSTGRES_USER`: Database username
 - `POSTGRES_PASSWORD`: Database password
 - `POSTGRES_DATABASE`: Database name
-- `POSTGRES_HOST`: Database host (default: `db`)
+- `POSTGRES_HOST`: Database host (default: `folksonomy_db`)
 
 Additional settings (such as authentication) can be configured in `local_settings.py`.
 
@@ -119,7 +119,7 @@ Additional settings (such as authentication) can be configured in `local_setting
 To connect to the PostgreSQL database inside the Docker container:
 
 ```bash
-docker compose exec db psql -U folksonomy -d folksonomy
+docker compose exec folksonomy_db psql -U folksonomy -d folksonomy
 ```
 
 # Traditional Setup
@@ -127,7 +127,7 @@ docker compose exec db psql -U folksonomy -d folksonomy
 If you prefer installing everything directly on your machine (without Docker):
 
 1. Install Python 3.11+
-2. Install Poetry
+2. Install [uv](https://docs.astral.sh/uv/)
 3. Install PostgreSQL 13+
 4. Follow the instructions in [INSTALL.md](https://github.com/openfoodfacts/folksonomy_api/blob/main/INSTALL.md) to install the requirements and create a database user.
 5. Copy [local_settings_example.py](https://github.com/openfoodfacts/folksonomy_api/blob/main/local_settings_example.py) and rename it to `local_settings.py`.
@@ -150,7 +150,7 @@ You can generate the OpenAPI JSON document in two ways:
 If running inside Docker:
 
 ```bash
-docker compose exec api python generate_openapi_json.py
+docker compose exec folksonomy_api python generate_openapi_json.py
 ```
 
 ## Testing Product Opener integration (with docker)
