@@ -67,6 +67,22 @@ uv sync
 source .venv/bin/activate
 ```
 
+### Moving a systemd host from Poetry to uv
+
+`confs/systemd/folksonomy.service` starts the API with `/home/folksonomy/.local/bin/uv`. A host set up with Poetry does not have uv there, so install it for the `folksonomy` user before you copy the new unit. Otherwise the service will not start again.
+
+```bash
+# As the folksonomy user, for example after sudo -iu folksonomy
+curl -LsSf https://astral.sh/uv/install.sh | sh
+cd ~/folksonomy_api
+~/.local/bin/uv sync
+
+# Then, as root, install the new unit and restart the service
+cp /home/folksonomy/folksonomy_api/confs/systemd/folksonomy.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl restart folksonomy
+```
+
 ### PostgreSQL Setup Options
 
 #### Option 1: Manual PostgreSQL Setup
