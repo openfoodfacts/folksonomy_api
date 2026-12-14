@@ -69,7 +69,7 @@ source .venv/bin/activate
 
 ### Moving a systemd host from Poetry to uv
 
-`confs/systemd/folksonomy.service` starts the API with `/home/folksonomy/.local/bin/uv`. A host set up with Poetry does not have uv there, so install it for the `folksonomy` user before you copy the new unit. Otherwise the service will not start again. Update the checkout before you sync and copy. The unit you copy and `uv.lock` both come from it, and an old checkout still has the Poetry unit.
+`confs/systemd/folksonomy.service` starts the API with `/home/folksonomy/.local/bin/uv`. A host set up with Poetry does not have uv there, so install it for the `folksonomy` user before you copy the new unit. Otherwise the service will not start again. Update the checkout before you sync and copy. The unit you copy and `uv.lock` both come from it, and an old checkout still has the Poetry unit. The pulled code can also need new database migrations, so apply them before the restart.
 
 ```bash
 # As the folksonomy user, for example after sudo -iu folksonomy
@@ -77,6 +77,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 cd ~/folksonomy_api
 git pull
 ~/.local/bin/uv sync
+~/.local/bin/uv run python ./db-migration.py
 
 # Then, as root, install the new unit and restart the service
 cp /home/folksonomy/folksonomy_api/confs/systemd/folksonomy.service /etc/systemd/system/
