@@ -7,6 +7,7 @@ import pytest
 import time
 
 import aiohttp
+import psycopg2
 from fastapi.testclient import TestClient
 
 from folksonomy import db, models, settings
@@ -1201,6 +1202,47 @@ async def test_post(with_sample, client, auth_tokens):
     )
     # created
     await check_tag(BARCODE_1, "a-1:b_2:c-3:d_4", v="test", version=1)
+
+
+@pytest.mark.asyncio
+async def test_product_tag_db_error_without_pgerror(auth_tokens, client, monkeypatch):
+    """A DB error without pgerror returns 422, not 500.
+
+    Regression test: the product tag handlers formatted `e.pgerror`
+    unconditionally, so an OperationalError (e.g. on connection loss,
+    where pgerror is None) crashed the handler itself with TypeError
+    instead of returning the intended 422.
+    """
+
+    async def _boom(*args, **kwargs):
+        raise psycopg2.OperationalError("connection to server lost")
+
+    monkeypatch.setattr(db, "db_exec", _boom)
+    headers = {"Authorization": "Bearer foo__Utest-token"}
+    payload = {"product": BARCODE_1, "version": 1, "k": "color", "v": "red"}
+
+    response = client.post("/product", headers=headers, json=payload)
+    assert response.status_code == 422, (
+        f"add with a pgerror-less DB error should return 422, got "
+        f"{response.status_code} {response.text}"
+    )
+    assert "connection to server lost" in response.text
+
+    response = client.put("/product", headers=headers, json=payload)
+    assert response.status_code == 422, (
+        f"update with a pgerror-less DB error should return 422, got "
+        f"{response.status_code} {response.text}"
+    )
+    assert "connection to server lost" in response.text
+
+    response = client.delete(
+        f"/product/{BARCODE_1}/color", headers=headers, params={"version": 1}
+    )
+    assert response.status_code == 422, (
+        f"delete with a pgerror-less DB error should return 422, got "
+        f"{response.status_code} {response.text}"
+    )
+    assert "connection to server lost" in response.text
 
 
 @pytest.mark.asyncio

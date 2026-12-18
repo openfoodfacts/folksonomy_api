@@ -14,6 +14,18 @@ from ..utils.query import build_property_filter, strip_property_kv
 router = APIRouter()
 
 
+def _pg_error_message(e: psycopg2.Error) -> str:
+    """Extract the message of a Postgres error.
+
+    Some errors carry no server message (`e.pgerror` is None, e.g.
+    `OperationalError` on connection loss): fall back to `str(e)` so the
+    handler returns the intended 422 instead of crashing on `None`.
+    """
+    if e.pgerror:
+        return re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1]
+    return str(e)
+
+
 @router.get("/products", response_model=list[ProductList], tags=["Products"])
 async def product_list(
     user: CurrentUser,
@@ -222,8 +234,8 @@ async def product_tag_add(
         query, params = db.create_product_tag_req(product_tag)
         cur, _timing = await db.db_exec(query, params)
     except psycopg2.Error as e:
-        error_msg = re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1]
-        if "duplicate key value violates unique constraint" in e.pgerror:
+        error_msg = _pg_error_message(e)
+        if "duplicate key value violates unique constraint" in (e.pgerror or ""):
             return JSONResponse(
                 status_code=422,
                 content={
@@ -294,7 +306,7 @@ async def product_tag_update(
     except psycopg2.Error as e:
         raise HTTPException(
             status_code=422,
-            detail=re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1],
+            detail=_pg_error_message(e),
         )
     # Check if exactly one row was updated
     # Atlease one row will be updated, as version is checked
@@ -335,7 +347,7 @@ async def product_tag_delete(
         # note: transaction will be rolled back by the middleware
         raise HTTPException(
             status_code=422,
-            detail=re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1],
+            detail=_pg_error_message(e),
         )
     if cur.rowcount != 1:
         raise HTTPException(
