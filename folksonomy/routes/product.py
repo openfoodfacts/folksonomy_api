@@ -111,7 +111,11 @@ async def product_tags_list(
     )
 
 
-@router.get("/product/{product}/{k}", response_model=ProductTag, tags=["Product Tags"])
+@router.get(
+    "/product/{product}/{k}",
+    response_model=ProductTag | list[ProductTag],
+    tags=["Product Tags"],
+)
 async def product_tag(
     user: CurrentUser,
     response: Response,
@@ -122,8 +126,9 @@ async def product_tag(
     """
     Get a specific tag or tag hierarchy on a product
 
-    - /product/xxx/key returns only the requested key
-    - /product/xxx/key* returns the key and subkeys (key:subkey)
+    - /product/xxx/key returns the requested tag as an object if found
+    - /product/xxx/key* returns an array with the matching tag and subkeys (key:subkey)
+    - Both forms return an empty array when no tags match
     """
     k, _v = strip_property_kv(k, None)
     key = re.sub(r"[^a-z0-9_\:-]", "", k)
