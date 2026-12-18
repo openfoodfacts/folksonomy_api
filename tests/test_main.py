@@ -529,6 +529,26 @@ async def test_key_stripped_on_get(with_sample, client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("k", ["Color", "COLOR", "Color*"])
+async def test_product_key_case_insensitive_on_get(with_sample, client, k):
+    response = client.get(f"/product/{BARCODE_1}/{k}")
+    assert response.status_code == 200
+    data = response.json()
+    if isinstance(data, list):
+        assert [(tag["k"], tag["v"]) for tag in data] == [("color", "red")]
+    else:
+        assert (data["k"], data["v"]) == ("color", "red")
+
+
+@pytest.mark.asyncio
+async def test_product_key_invalid_chars_not_stripped_on_get(with_sample, client):
+    # "col.or" is not a valid key: it must not silently resolve to "color"
+    response = client.get(f"/product/{BARCODE_1}/col.or")
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+@pytest.mark.asyncio
 async def test_product_key_missing(with_sample, client):
     response = client.get(f"/product/{BARCODE_1}/not-existing")
     assert response.status_code == 200
