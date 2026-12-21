@@ -77,6 +77,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 cd ~/folksonomy_api
 git pull
 ~/.local/bin/uv sync
+# Read the note below first if you use a port other than 5432 or a password with special characters
 ~/.local/bin/uv run python ./db-migration.py
 # If the migration failed, stop here and fix it before you restart
 
@@ -84,6 +85,12 @@ git pull
 cp /home/folksonomy/folksonomy_api/confs/systemd/folksonomy.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl restart folksonomy
+```
+
+`db-migration.py` does not read `POSTGRES_PORT`. It uses the default port 5432 even when the API uses another one, and can migrate the wrong database without an error. It can also fail or send the wrong password when the password contains characters such as `#`, `/`, `?` or `%`. In either case, run this command instead of `db-migration.py`, with the user, host, port and database the API uses. It asks for the password, so you can type it as it is.
+
+```bash
+~/.local/bin/uv run yoyo apply --batch --prompt-password --database postgresql://<user>@<host>:<port>/<database>
 ```
 
 ### PostgreSQL Setup Options
