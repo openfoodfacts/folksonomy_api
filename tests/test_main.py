@@ -395,6 +395,22 @@ async def test_products_list(with_sample, client):
 
 
 @pytest.mark.asyncio
+async def test_products_list_empty_k(with_sample, client):
+    # `k` is required: an empty or whitespace-only value must not match
+    # every tag in the table
+    for query in ("/products?k=", "/products?k=%20", "/products?k=%20%20"):
+        response = client.get(query)
+        assert response.status_code == 422
+        data = response.json()
+        assert "detail" in data
+        assert data["detail"] == "k must be a non-empty string"
+    # control: a real key still lists its tags
+    response = client.get("/products?k=color")
+    assert response.status_code == 200
+    assert len(response.json()) == 3
+
+
+@pytest.mark.asyncio
 async def test_products_list_filter_code_no_match(with_sample, client):
     response = client.get("/products?k=color&code=3701027900000")
     assert response.status_code == 200
