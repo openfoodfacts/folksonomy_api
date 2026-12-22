@@ -67,32 +67,6 @@ uv sync
 source .venv/bin/activate
 ```
 
-### Moving a systemd host from Poetry to uv
-
-`confs/systemd/folksonomy.service` starts the API with `/home/folksonomy/.local/bin/uv`. A host set up with Poetry does not have uv there, so install it for the `folksonomy` user before you copy the new unit. Otherwise the service will not start again. Update the checkout before you sync and copy. The unit you copy and `uv.lock` both come from it, and an old checkout still has the Poetry unit. The pulled code can also bring new database migrations. Apply them before the restart, and stop if the migration fails.
-
-```bash
-# As the folksonomy user, for example after sudo -iu folksonomy
-curl -LsSf https://astral.sh/uv/install.sh | sh
-cd ~/folksonomy_api
-git pull
-~/.local/bin/uv sync
-# Read the note below first if you use a port other than 5432 or a password with special characters
-~/.local/bin/uv run python ./db-migration.py
-# If the migration failed, stop here and fix it before you restart
-
-# Then, as root, install the new unit and restart the service
-cp /home/folksonomy/folksonomy_api/confs/systemd/folksonomy.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl restart folksonomy
-```
-
-`db-migration.py` does not read `POSTGRES_PORT`. It uses the default port 5432 even when the API uses another one, and can migrate the wrong database without an error. It can also fail or send the wrong password when the password contains characters such as `#`, `/`, `?` or `%`. In either case, run this command instead of `db-migration.py`, with the user, host, port and database the API uses. It asks for the password, so you can type it as it is.
-
-```bash
-~/.local/bin/uv run yoyo apply --batch --prompt-password --database postgresql://<user>@<host>:<port>/<database>
-```
-
 ### PostgreSQL Setup Options
 
 #### Option 1: Manual PostgreSQL Setup
