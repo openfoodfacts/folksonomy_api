@@ -130,9 +130,13 @@ async def product_tag(
     - /product/xxx/key* returns the key and subkeys (key:subkey)
     """
     k, _v = strip_property_kv(k, None)
-    key = re.sub(r"[^a-z0-9_\:-]", "", k)
+    # Keys are stored lowercase. Normalize case instead of stripping
+    # characters, which silently turned e.g. "Color" into "olor" and
+    # "col.or" into "color", returning a different tag than requested.
+    k = k.lower()
     check_owner_user(user, owner, allow_anonymous=True)
     if k[-1:] == "*":
+        key = re.escape(k.rstrip("*"))
         cur, timing = await db.db_exec(
             """
             SELECT json_agg(j)::json FROM(
@@ -152,7 +156,7 @@ async def product_tag(
                 WHERE product = %s AND owner = %s AND k = %s
                 ) as j;
             """,
-            (product, owner, key),
+            (product, owner, k),
         )
     out = await cur.fetchone()
 
