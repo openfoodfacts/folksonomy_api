@@ -376,9 +376,21 @@ def test_decimal_precision_normalizes_trailing_zeros_and_scientific_notation():
     assert _fits_decimal_places(Decimal("100.00"), 2) is True
     assert _fits_decimal_places(Decimal("1e-2"), 2) is True
     assert _fits_decimal_places(Decimal("1.5e2"), 2) is True
+    assert _fits_decimal_places(Decimal("1.20E+1"), 0) is True
+    assert _fits_decimal_places(Decimal("1.23E+1"), 0) is False
+    assert _fits_decimal_places(Decimal("1.23E+1"), 1) is True
     assert _fits_decimal_places(Decimal("0.000"), 2) is True
+    assert _fits_decimal_places(Decimal("-0.00"), 0) is True
     assert _fits_decimal_places(Decimal("1.234"), 2) is False
     assert _fits_decimal_places(Decimal("1.2e-3"), 2) is False
+    # Precision beyond Python's default 28-digit Decimal context must not round away digits.
+    beyond_ctx = Decimal("1." + ("0" * 30) + "1")
+    beyond_ctx_trailing = Decimal("1." + ("0" * 30) + "100")
+    assert _fits_decimal_places(beyond_ctx, 2) is False
+    assert _fits_decimal_places(beyond_ctx, 30) is False
+    assert _fits_decimal_places(beyond_ctx, 31) is True
+    assert _fits_decimal_places(beyond_ctx_trailing, 30) is False
+    assert _fits_decimal_places(beyond_ctx_trailing, 31) is True
 
     # Model-level check with trailing zeros & scientific notation
     doc = PropertyDocumentation(
@@ -479,6 +491,58 @@ def test_enum_multiple_selection_and_separator_rules():
                 input_widget={"type": "multiselect", "variant": "checkbox"},
             )
         )
+    # Multi-character separator boundary overlaps must be rejected to prevent ambiguous joins.
+    for sep, bad_val in (
+        ("--", "a-"),
+        ("--", "-b"),
+        ("::", "foo:"),
+        ("::", ":bar"),
+        ("||", "left|"),
+        ("||", "|right"),
+        ("aba", "xab"),
+    ):
+        with pytest.raises(ValidationError, match="overlap boundary"):
+            PropertyDocumentation(
+                **_base_doc(
+                    value_type="enum",
+                    allow_multiple=True,
+                    multiple_separator=sep,
+                    permitted_values=[
+                        PermittedValue(value=bad_val, label={"en": "Bad"}),
+                        PermittedValue(value="ok", label={"en": "OK"}),
+                    ],
+                    input_widget={"type": "multiselect", "variant": "checkbox"},
+                )
+            )
+    # Ordinary single-character comma selections and non-overlapping multi-character values still pass.
+    valid_multi_char = PropertyDocumentation(
+        **_base_doc(
+            value_type="enum",
+            allow_multiple=True,
+            multiple_separator="::",
+            permitted_values=[
+                PermittedValue(value="a:b", label={"en": "A:B"}),
+                PermittedValue(value="c:d", label={"en": "C:D"}),
+            ],
+            examples=[PropertyExample(value="a:b::c:d", description={"en": "Both"})],
+            input_widget={"type": "multiselect", "variant": "checkbox"},
+        )
+    )
+    assert valid_multi_char.multiple_separator == "::"
+    valid_comma = PropertyDocumentation(
+        **_base_doc(
+            value_type="enum",
+            allow_multiple=True,
+            multiple_separator=",",
+            permitted_values=[
+                PermittedValue(value="a", label={"en": "A"}),
+                PermittedValue(value="b", label={"en": "B"}),
+            ],
+            examples=[PropertyExample(value="a,b", description={"en": "Both"})],
+            input_widget={"type": "multiselect", "variant": "checkbox"},
+        )
+    )
+    assert valid_comma.multiple_separator == ","
     with pytest.raises(ValidationError, match="duplicate values"):
         PropertyDocumentation(
             **_base_doc(
@@ -861,6 +925,10 @@ def test_value_constraints_regex_pattern_max_length():
     with pytest.raises(ValidationError, match="invalid regex pattern"):
         ValueConstraints(pattern="[unclosed")
 
+    # Excessive repeat counts raise OverflowError inside re.compile() on Python 3.11+.
+    with pytest.raises(ValidationError, match="invalid regex pattern"):
+        ValueConstraints(pattern=r"a{99999999999999999999}")
+
 
 def test_knowledge_panel_structural_validation_preserves_pr_317_compatibility():
     text_elem = KnowledgePanelTextElement(html="<p>Text</p>")
@@ -1182,6 +1250,24 @@ def test_examples_validated_against_value_type_constraints_and_duplicates():
                 input_widget={"type": "number", "variant": "input"},
             )
         )
+    # Distinct decimals beyond the default 28-digit Decimal context must not collide.
+    high_prec_doc = PropertyDocumentation(
+        **_base_doc(
+            value_type="decimal",
+            examples=[
+                PropertyExample(
+                    value="1." + ("0" * 30) + "1",
+                    description={"en": "Tiny offset 1"},
+                ),
+                PropertyExample(
+                    value="1." + ("0" * 30) + "2",
+                    description={"en": "Tiny offset 2"},
+                ),
+            ],
+            input_widget={"type": "number", "variant": "input"},
+        )
+    )
+    assert len(high_prec_doc.examples) == 2
 
     # String examples
     valid_str = PropertyDocumentation(

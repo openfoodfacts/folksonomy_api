@@ -486,18 +486,27 @@ def _is_strict_int(value: object) -> bool:
 
 
 def _fits_decimal_places(value: int | float | Decimal, decimal_places: int) -> bool:
-    """Check effective fractional digits after normalizing trailing zeros."""
+    """Check effective fractional digits using Decimal.as_tuple() without rounding."""
     try:
         d = value if isinstance(value, Decimal) else Decimal(str(value))
         if not d.is_finite():
             return False
-        normalized = d.normalize()
     except InvalidOperation:
         return False
-    exponent = normalized.as_tuple().exponent
+    if d.is_zero():
+        return True
+    _sign, digits, exponent = d.as_tuple()
     if not isinstance(exponent, int):
         return False
-    return max(0, -exponent) <= decimal_places
+    if exponent >= 0:
+        return True
+    frac_places = -exponent
+    # Strip trailing zeros only within the fractional part (independent of Decimal context).
+    for digit in reversed(digits):
+        if frac_places == 0 or digit != 0:
+            break
+        frac_places -= 1
+    return frac_places <= decimal_places
 
 
 def _in_ranges(cp: int, ranges: tuple[tuple[int, int], ...]) -> bool:
@@ -772,7 +781,7 @@ class ValueConstraints(StrictSchemaModel):
         if v is not None:
             try:
                 re.compile(v)
-            except re.error as exc:
+            except (re.error, OverflowError) as exc:
                 raise ValueError(f"invalid regex pattern: {exc}") from exc
         return v
 
@@ -988,6 +997,19 @@ class PropertyDocumentation(VisualRef):
                 if separator in val:
                     raise ValueError(
                         f"permitted_value {val!r} cannot contain multiple_separator {separator!r}"
+                    )
+                if len(separator) > 1 and (
+                    any(
+                        val.endswith(separator[:idx])
+                        for idx in range(1, len(separator))
+                    )
+                    or any(
+                        val.startswith(separator[idx:])
+                        for idx in range(1, len(separator))
+                    )
+                ):
+                    raise ValueError(
+                        f"permitted_value {val!r} cannot overlap boundary with multiple_separator {separator!r}"
                     )
         elif self.input_widget.type != "select":
             raise ValueError(
@@ -1281,10 +1303,9 @@ class PropertyDocumentation(VisualRef):
                     raise ValueError(
                         f"decimal example {ex.value!r} exceeds constraints.decimal_places={self.constraints.decimal_places}"
                     )
-            normalized = dec.normalize()
-            if normalized in seen:
+            if dec in seen:
                 raise ValueError(f"duplicate example value: {ex.value!r}")
-            seen.add(normalized)
+            seen.add(dec)
 
     def _validate_string_examples(self) -> None:
         compiled = (

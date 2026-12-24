@@ -371,6 +371,11 @@ def _load_yaml_mapping(file_path: Path) -> dict[str, Any]:
             f"Deeply nested YAML exceeds safe recursion depth in {file_path}",
             source_path=file_path,
         ) from exc
+    except ValueError as exc:
+        raise PropertyLoaderError(
+            f"Malformed YAML scalar value in {file_path}: {exc}",
+            source_path=file_path,
+        ) from exc
 
     if loaded is None:
         raise PropertyLoaderError(

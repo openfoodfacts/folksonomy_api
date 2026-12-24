@@ -969,3 +969,44 @@ def test_default_properties_dir_none_behavior_for_both_loaders(
 
     assert list(load_properties().keys()) == ["organic"]
     assert load_property("organic").key == "organic"
+
+
+def test_yaml_scalar_value_error_wrapped_with_source_and_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    props_dir = tmp_path / "props_value_error"
+    bad_file = _write_yaml(props_dir / "bad_scalar.yaml", _minimal_property_yaml("bad_scalar"))
+    original_error = ValueError("scalar conversion failed")
+
+    def _raise_value_error(_stream, Loader=None):  # noqa: N803
+        raise original_error
+
+    monkeypatch.setattr(yaml, "load", _raise_value_error)
+
+    with pytest.raises(PropertyLoaderError, match="Malformed YAML scalar value") as all_exc:
+        load_properties(props_dir)
+    assert str(bad_file) in str(all_exc.value)
+    assert all_exc.value.source_path == bad_file
+    assert all_exc.value.__cause__ is original_error
+
+    with pytest.raises(PropertyLoaderError, match="Malformed YAML scalar value") as one_exc:
+        load_property("bad_scalar", props_dir)
+    assert str(bad_file) in str(one_exc.value)
+    assert one_exc.value.source_path == bad_file
+    assert one_exc.value.__cause__ is original_error
+
+
+def test_invalid_yaml_timestamp_scalar_wrapped_in_property_loader_error(tmp_path: Path):
+    props_dir = tmp_path / "props_bad_timestamp"
+    content = _minimal_property_yaml("bad_timestamp").replace(
+        "description:\n  en: Synthetic test description for bad_timestamp.\n",
+        "description: !!timestamp 2026-02-30\n",
+    )
+    bad_file = _write_yaml(props_dir / "bad_timestamp.yaml", content)
+
+    with pytest.raises(PropertyLoaderError, match="Malformed YAML scalar value") as exc_info:
+        load_properties(props_dir)
+    assert exc_info.value.source_path == bad_file
+    assert str(bad_file) in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, ValueError)
+    assert "day is out of range for month" in str(exc_info.value.__cause__)
