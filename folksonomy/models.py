@@ -993,20 +993,20 @@ class PropertyDocumentation(VisualRef):
                 self.multiple_separator if self.multiple_separator is not None else ","
             )
             self.multiple_separator = separator
+            overlap_offsets = [
+                k
+                for k in range(1, len(separator))
+                if separator[k:] == separator[: len(separator) - k]
+            ]
             for val in values:
                 if separator in val:
                     raise ValueError(
                         f"permitted_value {val!r} cannot contain multiple_separator {separator!r}"
                     )
-                if len(separator) > 1 and (
-                    any(
-                        val.endswith(separator[:idx])
-                        for idx in range(1, len(separator))
-                    )
-                    or any(
-                        val.startswith(separator[idx:])
-                        for idx in range(1, len(separator))
-                    )
+                if any(
+                    val.endswith(separator[:k])
+                    or val.startswith(separator[len(separator) - k :])
+                    for k in overlap_offsets
                 ):
                     raise ValueError(
                         f"permitted_value {val!r} cannot overlap boundary with multiple_separator {separator!r}"

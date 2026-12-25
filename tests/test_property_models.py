@@ -529,6 +529,21 @@ def test_enum_multiple_selection_and_separator_rules():
         )
     )
     assert valid_multi_char.multiple_separator == "::"
+    # Non-self-overlapping multi-character separator must not reject values ending/starting with a partial char.
+    valid_non_overlapping = PropertyDocumentation(
+        **_base_doc(
+            value_type="enum",
+            allow_multiple=True,
+            multiple_separator="ab",
+            permitted_values=[
+                PermittedValue(value="data", label={"en": "Data"}),
+                PermittedValue(value="other", label={"en": "Other"}),
+            ],
+            examples=[PropertyExample(value="dataabother", description={"en": "Both"})],
+            input_widget={"type": "multiselect", "variant": "checkbox"},
+        )
+    )
+    assert valid_non_overlapping.multiple_separator == "ab"
     valid_comma = PropertyDocumentation(
         **_base_doc(
             value_type="enum",
