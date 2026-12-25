@@ -1,6 +1,7 @@
 import contextlib
 import logging
 import logging.handlers
+from types import MappingProxyType
 
 import psycopg2  # interface with postgresql
 from fastapi import (
@@ -24,12 +25,19 @@ from .models import (
     ValueDeleteRequest,
     ValueRenameRequest,
 )
-from .routes import auth, product, stats
+from .routes import auth, product, properties, stats
 from .utils.auth import (
     CurrentUser,
     check_moderator_permission,
 )
+from .utils.properties import (
+    PropertyDirectoryNotFoundError,
+    PropertyLoaderError,
+    load_properties,
+)
 from .utils.query import strip_property_kv
+
+logger = logging.getLogger(__name__)
 
 description = """
 Folksonomy Engine API allows you to add free property/value pairs to Open Food Facts products.
@@ -51,6 +59,30 @@ The API use the main following variables:
 @contextlib.asynccontextmanager
 async def app_lifespan(app: FastAPI):
     async with app_logging():
+        try:
+            app.state.properties = MappingProxyType(load_properties())
+        except PropertyDirectoryNotFoundError as exc:
+            if exc.source_path is not None and (
+                exc.source_path.exists() or exc.source_path.is_symlink()
+            ):
+                logger.error(
+                    "Properties path exists but is not a valid directory (%s): %s",
+                    exc.source_path,
+                    exc,
+                )
+                raise
+            logger.warning(
+                "Properties directory not found (%s); initializing empty property registry.",
+                exc.source_path,
+            )
+            app.state.properties = MappingProxyType({})
+        except PropertyLoaderError as exc:
+            logger.error(
+                "Failed to load property documentation (%s): %s",
+                exc.source_path,
+                exc,
+            )
+            raise
         try:
             yield
         finally:
@@ -76,6 +108,10 @@ app = FastAPI(
         {
             "name": "Keys & Values",
             "description": "Browse available keys and their possible values",
+        },
+        {
+            "name": "Property Documentation",
+            "description": "Browse YAML-documented folksonomy properties and input metadata",
         },
     ],
 )
@@ -109,9 +145,28 @@ async def app_logging():
     yield
 
 
+@app.exception_handler(PropertyLoaderError)
+async def property_loader_exception_handler(
+    request: Request, exc: PropertyLoaderError
+):
+    """Log loader diagnostics server-side and return a sanitized HTTP 500 response."""
+    logger.error(
+        "Property documentation error on %s (source=%s): %s",
+        request.url.path,
+        exc.source_path,
+        exc,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Property documentation is currently unavailable"},
+    )
+
+
 @app.middleware("http")
 async def initialize_transactions(request: Request, call_next):
     """middleware that enclose request processing in a transaction"""
+    if request.url.path == "/properties" or request.url.path.startswith("/properties/"):
+        return await call_next(request)
     # eventually log user
     async with db.transaction():
         response = await call_next(request)
@@ -130,6 +185,7 @@ app.include_router(auth.router)
 
 app.include_router(stats.router)
 app.include_router(product.router)
+app.include_router(properties.router)
 
 
 @app.get("/ping", response_model=PingResponse, tags=["System"])
