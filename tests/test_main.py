@@ -619,6 +619,19 @@ async def test_product_key_versions_missing(with_sample, client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("k", ["Color", "COLOR"])
+async def test_product_key_versions_case_insensitive(with_sample, client, k):
+    response = client.get(f"/product/{BARCODE_3}/{k}/versions")
+    assert response.status_code == 200
+    data = sorted(response.json(), key=lambda d: d["version"])
+    assert [(entry["k"], entry["version"]) for entry in data] == [
+        ("color", 1),
+        ("color", 2),
+        ("color", 3),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_products_stats_key(with_sample, client):
     response = client.get("/products/stats?k=color")
     assert response.status_code == 200
@@ -629,6 +642,15 @@ async def test_products_stats_key(with_sample, client):
         {"product": BARCODE_2, "keys": 1, "editors": 1},
         {"product": BARCODE_3, "keys": 1, "editors": 1},
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("k", ["Color", "COLOR"])
+async def test_products_stats_key_case_insensitive(with_sample, client, k):
+    response = client.get(f"/products/stats?k={k}")
+    assert response.status_code == 200
+    data = sorted(response.json(), key=lambda d: d["product"])
+    assert [entry["product"] for entry in data] == [BARCODE_1, BARCODE_2, BARCODE_3]
 
 
 @pytest.mark.asyncio
@@ -646,6 +668,19 @@ async def test_products_stats_key_value(with_sample, client):
 @pytest.mark.asyncio
 async def test_products_list_key(with_sample, client):
     response = client.get("/products?k=color")
+    assert response.status_code == 200
+    data = sorted(response.json(), key=lambda d: d["product"])
+    assert data == [
+        {"product": BARCODE_1, "k": "color", "v": "red"},
+        {"product": BARCODE_2, "k": "color", "v": "green"},
+        {"product": BARCODE_3, "k": "color", "v": "red"},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("k", ["Color", "COLOR"])
+async def test_products_list_key_case_insensitive(with_sample, client, k):
+    response = client.get(f"/products?k={k}")
     assert response.status_code == 200
     data = sorted(response.json(), key=lambda d: d["product"])
     assert data == [
@@ -692,6 +727,17 @@ async def test_keys_list(with_sample, client):
 @pytest.mark.asyncio
 async def test_get_unique_values(with_sample, client):
     response = client.get("/values/color")
+    assert response.status_code == 200
+    assert response.json() == [
+        {"v": "red", "product_count": 2},
+        {"v": "green", "product_count": 1},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("k", ["Color", "COLOR"])
+async def test_get_unique_values_case_insensitive(with_sample, client, k):
+    response = client.get(f"/values/{k}")
     assert response.status_code == 200
     assert response.json() == [
         {"v": "red", "product_count": 2},
@@ -1381,6 +1427,21 @@ async def test_delete(with_sample, client, auth_tokens):
         f"update on new entry should return 200, got {response.status_code} {response.text}"
     )
     await check_tag(BARCODE_1, "color", v="brown", version=2)
+
+
+@pytest.mark.asyncio
+async def test_delete_case_insensitive(with_sample, client, auth_tokens):
+    headers = {"Authorization": "Bearer foo__Utest-token"}
+    response = client.delete(
+        f"/product/{BARCODE_1}/Color?version=1",
+        headers=headers,
+    )
+    assert response.status_code == 200, (
+        f"uppercase key delete should return 200, got {response.status_code} {response.text}"
+    )
+    lookup = client.get(f"/product/{BARCODE_1}/color")
+    assert lookup.status_code == 200
+    assert lookup.json() == []
 
 
 @pytest.mark.asyncio

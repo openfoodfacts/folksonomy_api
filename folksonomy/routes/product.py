@@ -35,6 +35,7 @@ async def product_list(
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, v = strip_property_kv(k, v)
+    k = k.lower()
     if not k:
         # `k` is a required parameter: an empty (or whitespace-only) value
         # would otherwise match every tag, dumping the whole table
@@ -190,6 +191,7 @@ async def product_tag_list_versions(
 
     check_owner_user(user, owner, allow_anonymous=True)
     k, _v = strip_property_kv(k, None)
+    k = k.lower()
     cur, timing = await db.db_exec(
         """
         SELECT json_agg(j)::json FROM(
@@ -334,6 +336,7 @@ async def product_tag_delete(
     """
     check_owner_user(user, owner, allow_anonymous=False)
     k, _v = strip_property_kv(k, None)
+    k = k.lower()
     try:
         # Setting version to 0, this is seen as a reset,
         # while maintaining history in folksonomy_versions
@@ -359,7 +362,7 @@ async def product_tag_delete(
         """
         DELETE FROM folksonomy WHERE product = %s AND owner = %s AND k = %s AND version = 0;
         """,
-        (product, owner, k.lower()),
+        (product, owner, k),
     )
     if cur.rowcount == 1:
         return "ok"
