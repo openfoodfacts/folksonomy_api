@@ -165,3 +165,30 @@ You can then access the API at http://api.folksonomy.openfoodfacts.localhost:888
 - Click on the "Authorize" button in the API documentation interface.
 - Log in with your credentials.
 - Once authenticated, you can start making API requests to add data from the interface.
+
+## Seeding a Local Development Database
+
+Database migrations create the required tables but do not populate them with sample records. You can insert synthetic development data using the sample-data seeding script.
+
+Before running the seeding script, make sure the database migrations have been applied successfully.
+
+The script:
+- Runs only when `ENVIRONMENT=development`.
+- Requires explicit confirmation with `--confirm`.
+- Inserts records into the public dataset.
+- Skips records that already exist without overwriting them.
+- Does not delete or modify existing records.
+
+From the repository root, build the local development image:
+
+```bash
+docker build -t ghcr.io/openfoodfacts/folksonomy-api:dev .
+```
+
+Ensure your `.env` configures the local PostgreSQL service correctly. Then run:
+
+```bash
+TAG=dev docker compose run --rm -e ENVIRONMENT=development folksonomy_api python -m scripts.seed_dev_data --confirm
+```
+
+The command uses the database configured for the `folksonomy_db` Compose service. Only use it with a local development database.

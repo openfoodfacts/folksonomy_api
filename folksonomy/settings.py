@@ -10,6 +10,7 @@ POSTGRES_PASSWORD = os.environ.get(
 POSTGRES_HOST = os.environ.get("POSTGRES_HOST", None)  # Change if necessary
 POSTGRES_DATABASE = os.environ.get("POSTGRES_DATABASE", "folksonomy")
 POSTGRES_PORT = os.environ.get("POSTGRES_PORT", 5432)
+ENVIRONMENT = os.environ.get("ENVIRONMENT", "production")
 
 
 # The authentication server (a Product Opener instance) against which
