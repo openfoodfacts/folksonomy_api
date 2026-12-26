@@ -14,6 +14,7 @@ yoyo -c yoyo.ini --database postgres://you_database_url mark
 
 import time
 from yoyo import read_migrations, get_backend
+from urllib.parse import quote
 
 from folksonomy.settings import (
     POSTGRES_USER,
