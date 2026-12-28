@@ -1587,3 +1587,54 @@ async def test_property_rename_normalizes_names_before_resolving_conflicts(
         if not (product == BARCODE_1 and key == old and owner == "")
     )
     assert sorted(await property_rows()) == expected
+
+
+@pytest.mark.asyncio
+async def test_value_replace_normalizes_old_and_new_values(
+    with_sample, client, moderator_headers
+):
+    before = await property_rows()
+    response = client.post(
+        "/admin/value/replace",
+        json={"property": " color ", "old_value": " red ", "new_value": " blue "},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["renamed_products"] == 2
+    expected = sorted(
+        (product, key, "blue", version + 1, owner, "foo")
+        if key == "color" and value == "red" and owner == ""
+        else (product, key, value, version, owner, editor)
+        for product, key, value, version, owner, editor in before
+    )
+    assert sorted(await property_rows()) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", ["", "   "])
+async def test_value_replace_rejects_blank_old_value_without_changes(
+    with_sample, client, moderator_headers, invalid
+):
+    before = await property_rows()
+    response = client.post(
+        "/admin/value/replace",
+        json={"property": "color", "old_value": invalid, "new_value": "blue"},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 422, response.text
+    assert await property_rows() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_value", ["red", " red "])
+async def test_value_replace_rejects_same_normalized_value_without_changes(
+    with_sample, client, moderator_headers, old_value
+):
+    before = await property_rows()
+    response = client.post(
+        "/admin/value/replace",
+        json={"property": "color", "old_value": old_value, "new_value": "red"},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 422, response.text
+    assert await property_rows() == before

@@ -154,6 +154,12 @@ class ValueRenameRequest(BaseModel):
     old_value: str
     new_value: str
 
+    @model_validator(mode="after")
+    def check_not_same(self):
+        if self.old_value == self.new_value:
+            raise ValueError("old_value and new_value should not be the same.")
+        return self
+
     @field_validator("property")
     def property_check(cls, v):
         v = strip_and_check(v)
@@ -161,8 +167,8 @@ class ValueRenameRequest(BaseModel):
             raise ValueError("property must be alpha-numeric [a-z0-9_-:]")
         return v
 
-    @field_validator("new_value")
-    def new_value_check(cls, v):
+    @field_validator("old_value", "new_value")
+    def value_check(cls, v):
         v = strip_and_check(v)
         return v
 
