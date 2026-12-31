@@ -644,6 +644,19 @@ async def test_products_stats_key_value(with_sample, client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    ["v=red", "k=&v=red", "k=%20%20&v=red", "v=%20red%20"],
+)
+async def test_products_stats_value_without_key(with_sample, client, query):
+    # `v` only has meaning together with `k` ("k or k=v"); on its own it
+    # must not be silently ignored, which would return stats for every
+    # product instead of the filtered set the caller asked for.
+    response = client.get(f"/products/stats?{query}")
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_products_list_key(with_sample, client):
     response = client.get("/products?k=color")
     assert response.status_code == 200
