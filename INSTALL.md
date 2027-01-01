@@ -4,7 +4,7 @@
 
 - PostgreSQL 13 or newer
 - Python 3.11 or newer
-- Poetry (for dependency management)
+- [uv](https://docs.astral.sh/uv/) (for dependency management)
 
 ## Setup on Debian 12 (Recommended Method)
 
@@ -12,10 +12,10 @@
 # Start with a fresh Debian 12 install, logged as root
 apt install git sudo postgresql python3-pip curl -y
 
-# Install Poetry
-curl -sSL https://install.python-poetry.org | python3 -
+# Install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Add Poetry to the PATH (Optional)
+# Add uv to the PATH (Optional)
 echo 'export PATH="/root/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 
@@ -29,42 +29,42 @@ cd ~
 git clone https://github.com/openfoodfacts/folksonomy_api.git
 cd folksonomy_api
 
-# Install dependencies using Poetry
-poetry install
+# Install dependencies using uv
+uv sync
 
 # Set up PostgreSQL database
 sudo -i -u postgres createuser $USER
 sudo -i -u postgres createdb folksonomy -O $USER
 sudo -u postgres psql -c "ALTER USER your_username WITH PASSWORD 'your_password';" # optional, it creates a password
 
-# Initialize the database using yoyo-migrations (inside Poetry environment)
-poetry run yoyo apply --database postgresql:///folksonomy
+# Initialize the database using yoyo-migrations (inside the uv environment)
+uv run yoyo apply --database postgresql:///folksonomy
 
 # Create local settings file
 cp local_settings_example.py local_settings.py
 # Edit local_settings.py to fit your environment if needed
 
 # Run the application
-poetry run uvicorn folksonomy.api:app --reload --host <your-ip-address>
+uv run uvicorn folksonomy.api:app --reload --host <your-ip-address>
 ```
 
 ## Alternative Setup Methods
 
-### Using Poetry with an existing repository
+### Using uv with an existing repository
 
 ```bash
 # Clone repo
 git clone https://github.com/openfoodfacts/folksonomy_api.git
 cd folksonomy_api
 
-# Install Poetry if not already installed
-curl -sSL https://install.python-poetry.org | python3 -
+# Install uv if not already installed
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Install dependencies
-poetry install
+uv sync
 
 # Activate the virtual environment
-poetry shell
+source .venv/bin/activate
 ```
 
 ### PostgreSQL Setup Options
@@ -107,10 +107,10 @@ docker rmi ef6f102be0da
 
 ### Database Migration
 
-Using Poetry with yoyo-migrations:
+Using uv with yoyo-migrations:
 
 ```bash
-poetry run yoyo apply --database postgresql:///folksonomy
+uv run yoyo apply --database postgresql:///folksonomy
 ```
 
 Alternatively, you can use the original migration script:
@@ -118,19 +118,19 @@ Alternatively, you can use the original migration script:
 ```bash
 # At the end, launch database migration tool; it will initialize the db and/or update the database if there are migrations to apply
 # You can run it on a regular basis to apply new migrations
-poetry run python ./db-migration.py
+uv run python ./db-migration.py
 ```
 
 ## Run locally
 
 ```bash
-poetry run uvicorn folksonomy.api:app --reload
+uv run uvicorn folksonomy.api:app --reload
 ```
 
 or use `--host` if you want to make it available on your local network:
 
 ```bash
-poetry run uvicorn folksonomy.api:app --reload --host <your-ip-address>
+uv run uvicorn folksonomy.api:app --reload --host <your-ip-address>
 ```
 
 ## Run with a local instance of Product Opener
@@ -146,7 +146,7 @@ To do so you can:
 This then should work:
 
 ```bash
-poetry run uvicorn folksonomy.api:app --host 127.0.0.1 --reload --port 8888
+uv run uvicorn folksonomy.api:app --host 127.0.0.1 --reload --port 8888
 ```
 
 You can then access the API at http://api.folksonomy.openfoodfacts.localhost:8888/docs
