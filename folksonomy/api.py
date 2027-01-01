@@ -82,7 +82,28 @@ app = FastAPI(
     ],
 )
 
+
+@app.middleware("http")
+async def initialize_transactions(request: Request, call_next):
+    """middleware that enclose request processing in a transaction"""
+    # eventually log user
+    try:
+        async with db.transaction():
+            response = await call_next(request)
+            return response
+    except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+        if e.pgerror:
+            raise
+        # The connection can't be opened, or it was lost during the request. The
+        # error can carry host/port/user details: log it and answer generically.
+        log.error("Database unavailable: %s", e)
+        return JSONResponse(
+            status_code=503, content={"detail": {"msg": "Database unavailable"}}
+        )
+
+
 # Allow anyone to call the API from their own apps
+# (added last, so that it also applies to the responses of the other middleware)
 app.add_middleware(
     CORSMiddleware,
     # FastAPI doc related to allow_origin (to avoid CORS issues):
@@ -109,25 +130,6 @@ async def app_logging():
     handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
     logger.addHandler(handler)
     yield
-
-
-@app.middleware("http")
-async def initialize_transactions(request: Request, call_next):
-    """middleware that enclose request processing in a transaction"""
-    # eventually log user
-    try:
-        async with db.transaction():
-            response = await call_next(request)
-            return response
-    except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
-        if e.pgerror:
-            raise
-        # The connection can't be opened, or it was lost during the request. The
-        # error can carry host/port/user details: log it and answer generically.
-        log.error("Database unavailable: %s", e)
-        return JSONResponse(
-            status_code=503, content={"detail": {"msg": "Database unavailable"}}
-        )
 
 
 @app.get(

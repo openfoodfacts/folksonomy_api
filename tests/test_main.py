@@ -1425,9 +1425,12 @@ def test_unreachable_database(client, monkeypatch):
         "get_conn",
         AsyncMock(side_effect=psycopg2.OperationalError("db.internal refused")),
     )
-    response = client.get("/ping")
+    origin = "https://world.openfoodfacts.org"
+    response = client.get("/ping", headers={"Origin": origin})
     assert response.status_code == 503
     assert response.json() == {"detail": {"msg": "Database unavailable"}}
+    # browsers can only read the error with the CORS headers
+    assert response.headers["access-control-allow-origin"] == origin
 
 
 @pytest.mark.asyncio
