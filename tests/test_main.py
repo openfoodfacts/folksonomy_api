@@ -3,10 +3,14 @@
 **Important:** you should run tests with PYTHONASYNCIODEBUG=1
 """
 
+import asyncio
 import pytest
 import time
+from unittest import mock
+from unittest.mock import AsyncMock, Mock
 
 import aiohttp
+import psycopg2
 from fastapi.testclient import TestClient
 
 from folksonomy import db, models, settings
@@ -101,6 +105,15 @@ def client():
 @pytest.fixture(autouse=True)
 def clean_db(event_loop):
     event_loop.run_until_complete(_clean_db())
+    yield
+    event_loop.run_until_complete(_close_pool())
+
+
+async def _close_pool():
+    # every test has its own event loop, so its own connection pool
+    pool = db.conn.pop(asyncio.get_running_loop())
+    pool.close()
+    await pool.wait_closed()
 
 
 async def _clean_db():
@@ -184,6 +197,26 @@ class DummyResponse:
 
     async def json(self):
         return self.payload
+
+
+class NonJsonResponse:
+    """Mimics an auth server response carrying a non-JSON body (e.g. an
+    HTML error page): ``json()`` raises as the real aiohttp response does.
+    """
+
+    def __init__(self, status):
+        self.status = status
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args, **kwargs):
+        pass
+
+    async def json(self):
+        raise aiohttp.ContentTypeError(
+            Mock(), Mock(), status=self.status, message="HTML error page"
+        )
 
 
 def dummy_auth(self, auth_url, data=None, cookies=None):
@@ -663,6 +696,19 @@ async def test_products_stats_key_value(with_sample, client):
         {"product": BARCODE_1, "keys": 1, "editors": 1},
         {"product": BARCODE_3, "keys": 1, "editors": 1},
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    ["v=red", "k=&v=red", "k=%20%20&v=red", "v=%20red%20"],
+)
+async def test_products_stats_value_without_key(with_sample, client, query):
+    # `v` only has meaning together with `k` ("k or k=v"); on its own it
+    # must not be silently ignored, which would return stats for every
+    # product instead of the filtered set the caller asked for.
+    response = client.get(f"/products/stats?{query}")
+    assert response.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -1286,6 +1332,53 @@ async def test_post(with_sample, client, auth_tokens):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,url,kwargs",
+    [
+        (
+            "post",
+            "/product",
+            {"json": {"product": BARCODE_1, "version": 1, "k": "color", "v": "red"}},
+        ),
+        (
+            "put",
+            "/product",
+            {"json": {"product": BARCODE_1, "version": 1, "k": "color", "v": "red"}},
+        ),
+        (
+            "delete",
+            f"/product/{BARCODE_1}/color",
+            {"params": {"version": 1}},
+        ),
+    ],
+)
+async def test_product_tag_db_error_without_pgerror(
+    auth_tokens, client, monkeypatch, method, url, kwargs
+):
+    """A DB error without pgerror returns a generic 503, not a 500.
+
+    The raw connection error can carry host/port/user details, so it
+    must not leak into the response.
+    """
+    raw_error = 'could not connect to server at "db.internal" (10.0.0.5), port 5432'
+
+    async def _boom(*args, **kwargs):
+        raise psycopg2.OperationalError(raw_error)
+
+    monkeypatch.setattr(db, "db_exec", _boom)
+    headers = {"Authorization": "Bearer foo__Utest-token"}
+
+    response = getattr(client, method)(url, headers=headers, **kwargs)
+    assert response.status_code == 503, (
+        f"{method} with a pgerror-less DB error should return 503, got "
+        f"{response.status_code} {response.text}"
+    )
+    assert "Database unavailable" in response.text
+    assert raw_error not in response.text
+    assert "db.internal" not in response.text
+
+
+@pytest.mark.asyncio
 async def test_product_key_stripped_on_post(auth_tokens, client):
     headers = {"Authorization": "Bearer foo__Utest-token"}
     response = client.post(
@@ -1497,6 +1590,142 @@ async def test_auth_by_cookie(fake_authentication, monkeypatch, client):
         )
 
 
+def _auth_server_returning(payload):
+    def fake_post(self, auth_url, data=None, cookies=None):
+        return DummyResponse(200, payload)
+
+    return fake_post
+
+
+def test_auth_by_cookie_stores_server_normalized_user_id(
+    monkeypatch, client, event_loop
+):
+    """The token row must use the user_id the auth server returns.
+
+    The cookie carries the user_id as the client supplied it, so a case
+    variant would otherwise create a second token row for the same user
+    instead of replacing the existing one.
+    """
+    monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
+    monkeypatch.setattr(
+        aiohttp.ClientSession,
+        "post",
+        _auth_server_returning(
+            {"user_id": "caseuser", "user": {"admin": 0, "moderator": 0}}
+        ),
+    )
+    response = client.post(
+        "/auth_by_cookie",
+        headers={"Cookie": "session=user_session&test&user_id&CASEUSER"},
+    )
+    assert response.status_code == 200
+    assert response.json()["access_token"].startswith("caseuser__U")
+    assert len(event_loop.run_until_complete(_auth_entries("caseuser"))) == 1
+    assert event_loop.run_until_complete(_auth_entries("CASEUSER")) == []
+
+
+def test_auth_stores_server_normalized_user_id(monkeypatch, client, event_loop):
+    """Same normalization for the username/password login."""
+    monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
+    monkeypatch.setattr(
+        aiohttp.ClientSession,
+        "post",
+        _auth_server_returning(
+            {"user_id": "formuser", "user": {"admin": 0, "moderator": 0}}
+        ),
+    )
+    response = client.post("/auth", data={"username": "FORMUSER", "password": "test"})
+    assert response.status_code == 200
+    assert response.json()["access_token"].startswith("formuser__U")
+    assert len(event_loop.run_until_complete(_auth_entries("formuser"))) == 1
+    assert event_loop.run_until_complete(_auth_entries("FORMUSER")) == []
+
+
+def test_auth_by_cookie_falls_back_without_server_user_id(
+    monkeypatch, client, event_loop
+):
+    """A response without user_id keeps the cookie value, as before."""
+    monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
+    monkeypatch.setattr(
+        aiohttp.ClientSession,
+        "post",
+        _auth_server_returning({"user": {"admin": 0, "moderator": 0}}),
+    )
+    response = client.post(
+        "/auth_by_cookie",
+        headers={"Cookie": "session=user_session&test&user_id&fallbackuser"},
+    )
+    assert response.status_code == 200
+    assert response.json()["access_token"].startswith("fallbackuser__U")
+    assert len(event_loop.run_until_complete(_auth_entries("fallbackuser"))) == 1
+
+
+@pytest.mark.asyncio
+async def test_auth_by_cookie_non_json_auth_server_response(monkeypatch, client):
+    """Issue #384: a non-JSON auth server response (e.g. an HTML error page)
+    must not raise an unhandled parsing exception; the existing status
+    handling must run instead.
+    """
+    # avoid waiting for too long on bad auth
+    monkeypatch.setattr(settings, "FAILED_AUTH_WAIT_TIME", 0.1)
+    # same as fake_authentication: point the configured auth server at
+    # the fake host the test asserts requests go to
+    monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
+
+    def non_json_auth(status):
+        def _fake(self, auth_url, data=None, cookies=None):
+            assert auth_url == "http://authserver/cgi/auth.pl", (
+                "auth requests must go to the configured auth server"
+            )
+            return NonJsonResponse(status)
+
+        return _fake
+
+    # 403 + HTML body -> 401 (with the brute-force delay), not a 500
+    monkeypatch.setattr(aiohttp.ClientSession, "post", non_json_auth(403))
+    with mock.patch(
+        "folksonomy.routes.auth.asyncio.sleep", new_callable=AsyncMock
+    ) as mock_sleep:
+        response = client.post(
+            "/auth_by_cookie",
+            headers={"Cookie": "session=user_session&test&user_id&bibifricotin"},
+        )
+    # the 403 path must keep the brute-force delay
+    mock_sleep.assert_any_await(settings.FAILED_AUTH_WAIT_TIME)
+    assert response.status_code == 401, (
+        f"non-JSON 403 response should return 401, got {response.status_code} {response.text}"
+    )
+
+    # 404 + HTML body -> the existing controlled 500 path, not an exception
+    monkeypatch.setattr(aiohttp.ClientSession, "post", non_json_auth(404))
+    response = client.post(
+        "/auth_by_cookie",
+        headers={"Cookie": "session=user_session&test&user_id&bibifricotin"},
+    )
+    assert response.status_code == 500, (
+        f"non-JSON 404 response should return 500, got {response.status_code} {response.text}"
+    )
+
+    # 200 + HTML body -> token is created, but with user-only roles:
+    # an unparseable body must not grant elevated roles
+    monkeypatch.setattr(aiohttp.ClientSession, "post", non_json_auth(200))
+    response = client.post(
+        "/auth_by_cookie",
+        headers={"Cookie": "session=user_session&test&user_id&bibifricotin"},
+    )
+    assert response.status_code == 200, (
+        f"non-JSON 200 response should return 200, got {response.status_code} {response.text}"
+    )
+    async with db.transaction():
+        cur, _ = await db.db_exec(
+            """SELECT admin, moderator, "user" FROM auth WHERE user_id = 'bibifricotin'"""
+        )
+        row = await cur.fetchone()
+        assert row == (False, False, True), (
+            f"non-JSON 200 response must create a user-only token, got {row}"
+        )
+
+
 @pytest.mark.asyncio
 async def test_get_user_info_unauthenticated(client):
     """Test /user/me endpoint without authentication"""
@@ -1648,3 +1877,77 @@ async def test_property_rename_normalizes_names_before_resolving_conflicts(
         if not (product == BARCODE_1 and key == old and owner == "")
     )
     assert sorted(await property_rows()) == expected
+
+
+@pytest.mark.asyncio
+async def test_values_rejects_only_empty_segments(with_sample, client):
+    for query in ["codes=,", "keys=,", "codes=,&keys=,", "codes=%20,%20"]:
+        response = client.get(f"/values?{query}")
+        assert response.status_code == 422, query
+
+
+@pytest.mark.asyncio
+async def test_values_ignores_empty_segments(with_sample, client):
+    response = client.get(f"/values?codes={BARCODE_1},&keys=color,")
+    assert response.status_code == 200
+    assert [(row["product"], row["k"], row["v"]) for row in response.json()] == [
+        (BARCODE_1, "color", "red")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_product_tags_empty_keys_returns_all_keys(with_sample, client):
+    response = client.get(f"/product/{BARCODE_1}?keys=,")
+    assert response.status_code == 200
+    assert sorted(row["k"] for row in response.json()) == ["color", "size"]
+
+
+@pytest.mark.asyncio
+async def test_value_replace_normalizes_old_and_new_values(
+    with_sample, client, moderator_headers
+):
+    before = await property_rows()
+    response = client.post(
+        "/admin/value/replace",
+        json={"property": " color ", "old_value": " red ", "new_value": " blue "},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["renamed_products"] == 2
+    expected = sorted(
+        (product, key, "blue", version + 1, owner, "foo")
+        if key == "color" and value == "red" and owner == ""
+        else (product, key, value, version, owner, editor)
+        for product, key, value, version, owner, editor in before
+    )
+    assert sorted(await property_rows()) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", ["", "   "])
+async def test_value_replace_rejects_blank_old_value_without_changes(
+    with_sample, client, moderator_headers, invalid
+):
+    before = await property_rows()
+    response = client.post(
+        "/admin/value/replace",
+        json={"property": "color", "old_value": invalid, "new_value": "blue"},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 422, response.text
+    assert await property_rows() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_value", ["red", " red "])
+async def test_value_replace_rejects_same_normalized_value_without_changes(
+    with_sample, client, moderator_headers, old_value
+):
+    before = await property_rows()
+    response = client.post(
+        "/admin/value/replace",
+        json={"property": "color", "old_value": old_value, "new_value": "red"},
+        headers=moderator_headers,
+    )
+    assert response.status_code == 422, response.text
+    assert await property_rows() == before

@@ -25,6 +25,11 @@ async def product_stats(user: CurrentUser, response: Response, owner="", k="", v
     check_owner_user(user, owner, allow_anonymous=True)
     k, v = strip_property_kv(k, v)
     k = k.lower()
+    if v and not k:
+        # `v` only filters together with `k` ("k or k=v"): on its own it
+        # would be silently dropped by build_property_filter, returning
+        # stats for every product instead of the requested subset
+        raise HTTPException(status_code=422, detail="v must be given together with k")
     where, params = build_property_filter(owner, k, v)
     cur, timing = await db.db_exec(
         f"""
@@ -173,14 +178,14 @@ async def get_values_by_codes_and_keys(
     """
     check_owner_user(user, owner, allow_anonymous=True)
 
-    if not codes and not keys:
+    codes_list = [c.strip() for c in codes.split(",") if c.strip()] if codes else None
+    keys_list = [k.strip() for k in keys.split(",") if k.strip()] if keys else None
+
+    if not codes_list and not keys_list:
         raise HTTPException(
             status_code=422,
             detail="At least one of 'code' or 'keys' parameters must be provided",
         )
-
-    codes_list = [c.strip() for c in codes.split(",")] if codes else None
-    keys_list = [k.strip() for k in keys.split(",")] if keys else None
 
     if codes_list and len(codes_list) > 1000:
         raise HTTPException(status_code=422, detail="Maximum 1000 products allowed")
