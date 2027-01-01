@@ -28,20 +28,19 @@ def _extract_user_roles(auth_response_data):
     return is_admin, is_moderator, is_user
 
 
-def _normalized_user_id(auth_response_data, supplied_user_id):
-    """User id to store the token under.
+def _get_server_user_id(auth_response_data):
+    """User id to store the token under, or None if the response has none.
 
-    The auth server returns the canonical user_id; the value the client
-    supplied (form username or session cookie) may differ in case, which
-    would otherwise create a second token row for the same user instead
-    of replacing the existing one. Fall back to the supplied value when
-    the response carries no usable user_id.
+    Only the user_id returned by the auth server is trusted: the value the
+    client supplied (form username or session cookie) may differ in case, and
+    it isn't verified if the response doesn't come from a real auth server
+    (e.g. a maintenance page with a 200 status).
     """
     if isinstance(auth_response_data, dict):
         server_user_id = auth_response_data.get("user_id")
         if isinstance(server_user_id, str) and server_user_id:
             return server_user_id
-    return supplied_user_id
+    return None
 
 
 def _get_auth_server():
@@ -87,8 +86,7 @@ async def authentication(
             response_data = await resp.json()
         except (aiohttp.ContentTypeError, ValueError):
             response_data = {}
-    if status_code == 200:
-        user_id = _normalized_user_id(response_data, user_id)
+    if status_code == 200 and (user_id := _get_server_user_id(response_data)):
         token = user_id + "__U" + str(uuid.uuid4())
         is_admin, is_moderator, is_user = _extract_user_roles(response_data)
 
@@ -151,8 +149,7 @@ async def authentication_by_cookie(
         except (aiohttp.ContentTypeError, ValueError):
             auth_data = {}
 
-    if status_code == 200:
-        user_id = _normalized_user_id(auth_data, user_id)
+    if status_code == 200 and (user_id := _get_server_user_id(auth_data)):
         token = user_id + "__U" + str(uuid.uuid4())
         is_admin, is_moderator, is_user = _extract_user_roles(auth_data)
 
