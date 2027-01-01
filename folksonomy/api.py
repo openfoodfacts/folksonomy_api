@@ -31,6 +31,8 @@ from .utils.auth import (
 )
 from .utils.query import strip_property_kv
 
+log = logging.getLogger(__name__)
+
 description = """
 Folksonomy Engine API allows you to add free property/value pairs to Open Food Facts products.
 
@@ -113,9 +115,19 @@ async def app_logging():
 async def initialize_transactions(request: Request, call_next):
     """middleware that enclose request processing in a transaction"""
     # eventually log user
-    async with db.transaction():
-        response = await call_next(request)
-        return response
+    try:
+        async with db.transaction():
+            response = await call_next(request)
+            return response
+    except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+        if e.pgerror:
+            raise
+        # The connection can't be opened, or it was lost during the request. The
+        # error can carry host/port/user details: log it and answer generically.
+        log.error("Database unavailable: %s", e)
+        return JSONResponse(
+            status_code=503, content={"detail": {"msg": "Database unavailable"}}
+        )
 
 
 @app.get(

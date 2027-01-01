@@ -1,6 +1,5 @@
 """Product discovery and product tag routes."""
 
-import logging
 import re
 
 import psycopg2
@@ -13,18 +12,11 @@ from ..utils.auth import CurrentUser, check_owner_user
 from ..utils.query import build_property_filter, strip_property_kv
 
 router = APIRouter()
-log = logging.getLogger(__name__)
 
 
 def _pg_error_message(e: psycopg2.Error) -> str:
     """Extract the message of a Postgres server error."""
     return re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1]
-
-
-def _log_db_unavailable(e: psycopg2.Error) -> None:
-    # No server message (e.g. connection loss): the raw error can carry
-    # host/port/user details, so log it and answer generically.
-    log.error("Database unavailable: %s", e)
 
 
 @router.get("/products", response_model=list[ProductList], tags=["Products"])
@@ -253,10 +245,7 @@ async def product_tag_add(
         cur, _timing = await db.db_exec(query, params)
     except psycopg2.Error as e:
         if not e.pgerror:
-            _log_db_unavailable(e)
-            return JSONResponse(
-                status_code=503, content={"detail": {"msg": "Database unavailable"}}
-            )
+            raise  # connection error, handled by the middleware
         error_msg = _pg_error_message(e)
         if "duplicate key value violates unique constraint" in e.pgerror:
             return JSONResponse(
@@ -328,8 +317,7 @@ async def product_tag_update(
         cur, _timing = await db.db_exec(req, params)
     except psycopg2.Error as e:
         if not e.pgerror:
-            _log_db_unavailable(e)
-            raise HTTPException(status_code=503, detail="Database unavailable")
+            raise  # connection error, handled by the middleware
         raise HTTPException(
             status_code=422,
             detail=_pg_error_message(e),
@@ -373,8 +361,7 @@ async def product_tag_delete(
     except psycopg2.Error as e:
         # note: transaction will be rolled back by the middleware
         if not e.pgerror:
-            _log_db_unavailable(e)
-            raise HTTPException(status_code=503, detail="Database unavailable")
+            raise  # connection error, handled by the middleware
         raise HTTPException(
             status_code=422,
             detail=_pg_error_message(e),
