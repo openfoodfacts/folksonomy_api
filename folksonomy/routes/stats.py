@@ -6,7 +6,11 @@ from fastapi.responses import JSONResponse
 from .. import db
 from ..models import KeyStats, ProductStats, ValueCount
 from ..utils.auth import CurrentUser, check_owner_user
-from ..utils.query import build_property_filter, strip_property_kv
+from ..utils.query import (
+    build_property_filter,
+    build_substring_pattern,
+    strip_property_kv,
+)
 
 router = APIRouter()
 
@@ -20,6 +24,12 @@ async def product_stats(user: CurrentUser, response: Response, owner="", k="", v
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, v = strip_property_kv(k, v)
+    k = k.lower()
+    if v and not k:
+        # `v` only filters together with `k` ("k or k=v"): on its own it
+        # would be silently dropped by build_property_filter, returning
+        # stats for every product instead of the requested subset
+        raise HTTPException(status_code=422, detail="v must be given together with k")
     where, params = build_property_filter(owner, k, v)
     cur, timing = await db.db_exec(
         f"""
@@ -66,7 +76,7 @@ async def keys_list(
     """
     check_owner_user(user, owner, allow_anonymous=True)
 
-    search_filter = "AND k ILIKE %s" if q else ""
+    search_filter = "AND k ILIKE %s ESCAPE '\\'" if q else ""
     query = f"""
         SELECT json_agg(j)::json FROM (
             SELECT json_build_object(
@@ -82,7 +92,7 @@ async def keys_list(
         ) AS j;
     """
 
-    query_params = [owner] + ([f"%{q}%"] if q else [])
+    query_params = [owner] + ([build_substring_pattern(q)] if q else [])
 
     cur, timing = await db.db_exec(query, tuple(query_params))
     out = await cur.fetchone()
@@ -113,6 +123,7 @@ async def get_unique_values(
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, _ = strip_property_kv(k, None)
+    k = k.lower()
 
     limit = min(limit, 1000)
 
@@ -129,8 +140,8 @@ async def get_unique_values(
     params = [owner, k]
 
     if q:
-        sql += " AND v ILIKE %s"
-        params.append(f"%{q}%")
+        sql += " AND v ILIKE %s ESCAPE '\\'"
+        params.append(build_substring_pattern(q))
 
     sql += """
             GROUP BY v
@@ -167,14 +178,14 @@ async def get_values_by_codes_and_keys(
     """
     check_owner_user(user, owner, allow_anonymous=True)
 
-    if not codes and not keys:
+    codes_list = [c.strip() for c in codes.split(",") if c.strip()] if codes else None
+    keys_list = [k.strip() for k in keys.split(",") if k.strip()] if keys else None
+
+    if not codes_list and not keys_list:
         raise HTTPException(
             status_code=422,
             detail="At least one of 'code' or 'keys' parameters must be provided",
         )
-
-    codes_list = [c.strip() for c in codes.split(",")] if codes else None
-    keys_list = [k.strip() for k in keys.split(",")] if keys else None
 
     if codes_list and len(codes_list) > 1000:
         raise HTTPException(status_code=422, detail="Maximum 1000 products allowed")
