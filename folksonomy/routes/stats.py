@@ -24,6 +24,7 @@ async def product_stats(user: CurrentUser, response: Response, owner="", k="", v
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, v = strip_property_kv(k, v)
+    k = k.lower()
     if v and not k:
         # `v` only filters together with `k` ("k or k=v"): on its own it
         # would be silently dropped by build_property_filter, returning
@@ -122,6 +123,7 @@ async def get_unique_values(
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, _ = strip_property_kv(k, None)
+    k = k.lower()
 
     limit = min(limit, 1000)
 
