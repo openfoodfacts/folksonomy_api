@@ -179,7 +179,9 @@ async def get_values_by_codes_and_keys(
     check_owner_user(user, owner, allow_anonymous=True)
 
     codes_list = [c.strip() for c in codes.split(",") if c.strip()] if codes else None
-    keys_list = [k.strip() for k in keys.split(",") if k.strip()] if keys else None
+    keys_list = (
+        [k.strip().lower() for k in keys.split(",") if k.strip()] if keys else None
+    )
 
     if not codes_list and not keys_list:
         raise HTTPException(

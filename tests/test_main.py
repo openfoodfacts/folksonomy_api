@@ -240,7 +240,12 @@ def dummy_auth(self, auth_url, data=None, cookies=None):
         if "&test&" in cookies.get("session", ""):
             success = True
     if success:
-        return DummyResponse(200)
+        if cookies is not None:
+            fields = cookies["session"].split("&")
+            user_id = fields[fields.index("user_id") + 1]
+        else:
+            user_id = data["user_id"]
+        return DummyResponse(200, {"user_id": user_id})
     else:
         return DummyResponse(403)
 
@@ -1696,23 +1701,36 @@ def test_auth_stores_server_normalized_user_id(monkeypatch, client, event_loop):
     assert event_loop.run_until_complete(_auth_entries("FORMUSER")) == []
 
 
-def test_auth_by_cookie_falls_back_without_server_user_id(
-    monkeypatch, client, event_loop
+@pytest.mark.parametrize(
+    "auth_response",
+    [
+        NonJsonResponse(200),
+        DummyResponse(200, {"user": {"admin": 0, "moderator": 0}}),
+        DummyResponse(200, {"user_id": ""}),
+        DummyResponse(200, ["unexpected"]),
+    ],
+)
+@pytest.mark.parametrize(
+    "url,kwargs",
+    [
+        ("/auth", {"data": {"username": "victim", "password": "wrong"}}),
+        (
+            "/auth_by_cookie",
+            {"headers": {"Cookie": "session=user_session&wrong&user_id&victim"}},
+        ),
+    ],
+)
+def test_auth_requires_server_user_id(
+    monkeypatch, client, event_loop, url, kwargs, auth_response
 ):
-    """A response without user_id keeps the cookie value, as before."""
+    """A 200 without a user_id doesn't prove who the user is: no token is created"""
     monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
     monkeypatch.setattr(
-        aiohttp.ClientSession,
-        "post",
-        _auth_server_returning({"user": {"admin": 0, "moderator": 0}}),
+        aiohttp.ClientSession, "post", lambda *args, **kwargs: auth_response
     )
-    response = client.post(
-        "/auth_by_cookie",
-        headers={"Cookie": "session=user_session&test&user_id&fallbackuser"},
-    )
-    assert response.status_code == 200
-    assert response.json()["access_token"].startswith("fallbackuser__U")
-    assert len(event_loop.run_until_complete(_auth_entries("fallbackuser"))) == 1
+    response = client.post(url, **kwargs)
+    assert response.status_code == 500, response.text
+    assert event_loop.run_until_complete(_auth_entries("victim")) == []
 
 
 @pytest.mark.asyncio
@@ -1760,25 +1778,6 @@ async def test_auth_by_cookie_non_json_auth_server_response(monkeypatch, client)
     assert response.status_code == 500, (
         f"non-JSON 404 response should return 500, got {response.status_code} {response.text}"
     )
-
-    # 200 + HTML body -> token is created, but with user-only roles:
-    # an unparseable body must not grant elevated roles
-    monkeypatch.setattr(aiohttp.ClientSession, "post", non_json_auth(200))
-    response = client.post(
-        "/auth_by_cookie",
-        headers={"Cookie": "session=user_session&test&user_id&bibifricotin"},
-    )
-    assert response.status_code == 200, (
-        f"non-JSON 200 response should return 200, got {response.status_code} {response.text}"
-    )
-    async with db.transaction():
-        cur, _ = await db.db_exec(
-            """SELECT admin, moderator, "user" FROM auth WHERE user_id = 'bibifricotin'"""
-        )
-        row = await cur.fetchone()
-        assert row == (False, False, True), (
-            f"non-JSON 200 response must create a user-only token, got {row}"
-        )
 
 
 @pytest.mark.asyncio
@@ -1953,6 +1952,15 @@ async def test_values_ignores_empty_segments(with_sample, client):
 @pytest.mark.asyncio
 async def test_product_tags_empty_keys_returns_all_keys(with_sample, client):
     response = client.get(f"/product/{BARCODE_1}?keys=,")
+    assert response.status_code == 200
+    assert sorted(row["k"] for row in response.json()) == ["color", "size"]
+
+
+@pytest.mark.parametrize(
+    "url", [f"/product/{BARCODE_1}?", f"/values?codes={BARCODE_1}&"]
+)
+def test_keys_filter_ignores_case(with_sample, client, url):
+    response = client.get(f"{url}keys=Color,SIZE")
     assert response.status_code == 200
     assert sorted(row["k"] for row in response.json()) == ["color", "size"]
 
