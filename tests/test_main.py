@@ -1901,6 +1901,15 @@ async def test_product_tags_empty_keys_returns_all_keys(with_sample, client):
     assert sorted(row["k"] for row in response.json()) == ["color", "size"]
 
 
+@pytest.mark.parametrize(
+    "url", [f"/product/{BARCODE_1}?", f"/values?codes={BARCODE_1}&"]
+)
+def test_keys_filter_ignores_case(with_sample, client, url):
+    response = client.get(f"{url}keys=Color,SIZE")
+    assert response.status_code == 200
+    assert sorted(row["k"] for row in response.json()) == ["color", "size"]
+
+
 @pytest.mark.asyncio
 async def test_value_replace_normalizes_old_and_new_values(
     with_sample, client, moderator_headers
