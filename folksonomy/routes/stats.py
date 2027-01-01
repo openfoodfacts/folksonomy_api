@@ -24,6 +24,11 @@ async def product_stats(user: CurrentUser, response: Response, owner="", k="", v
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, v = strip_property_kv(k, v)
+    if v and not k:
+        # `v` only filters together with `k` ("k or k=v"): on its own it
+        # would be silently dropped by build_property_filter, returning
+        # stats for every product instead of the requested subset
+        raise HTTPException(status_code=422, detail="v must be given together with k")
     where, params = build_property_filter(owner, k, v)
     cur, timing = await db.db_exec(
         f"""
