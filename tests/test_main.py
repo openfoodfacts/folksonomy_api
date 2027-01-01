@@ -3,6 +3,7 @@
 **Important:** you should run tests with PYTHONASYNCIODEBUG=1
 """
 
+import asyncio
 import pytest
 import time
 from unittest import mock
@@ -104,6 +105,15 @@ def client():
 @pytest.fixture(autouse=True)
 def clean_db(event_loop):
     event_loop.run_until_complete(_clean_db())
+    yield
+    event_loop.run_until_complete(_close_pool())
+
+
+async def _close_pool():
+    # every test has its own event loop, so its own connection pool
+    pool = db.conn.pop(asyncio.get_running_loop())
+    pool.close()
+    await pool.wait_closed()
 
 
 async def _clean_db():
