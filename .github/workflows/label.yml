@@ -1,7 +1,7 @@
 name: Labeler
 
 on:
-  - pull_request_target
+  - pull_request
 
 permissions:
   contents: read
@@ -9,6 +9,8 @@ permissions:
 
 jobs:
   label:
+    # fork PRs only get a read-only token on pull_request
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@v7.0.0

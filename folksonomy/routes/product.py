@@ -1,5 +1,6 @@
 """Product discovery and product tag routes."""
 
+import logging
 import re
 
 import psycopg2
@@ -12,6 +13,18 @@ from ..utils.auth import CurrentUser, check_owner_user
 from ..utils.query import build_property_filter, strip_property_kv
 
 router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+def _pg_error_message(e: psycopg2.Error) -> str:
+    """Extract the message of a Postgres server error."""
+    return re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1]
+
+
+def _log_db_unavailable(e: psycopg2.Error) -> None:
+    # No server message (e.g. connection loss): the raw error can carry
+    # host/port/user details, so log it and answer generically.
+    log.error("Database unavailable: %s", e)
 
 
 @router.get("/products", response_model=list[ProductList], tags=["Products"])
@@ -35,6 +48,11 @@ async def product_list(
     """
     check_owner_user(user, owner, allow_anonymous=True)
     k, v = strip_property_kv(k, v)
+    k = k.lower()
+    if not k:
+        # `k` is a required parameter: an empty (or whitespace-only) value
+        # would otherwise match every tag, dumping the whole table
+        raise HTTPException(status_code=422, detail="k must be a non-empty string")
     where, params = build_property_filter(owner, k, v)
 
     # Add product ID filter if code is provided
@@ -86,7 +104,9 @@ async def product_tags_list(
     """
 
     check_owner_user(user, owner, allow_anonymous=True)
-    keys_list = [key.strip() for key in keys.split(",")] if keys else None
+    keys_list = (
+        [key.strip() for key in keys.split(",") if key.strip()] if keys else None
+    )
 
     placeholders = ", ".join(["%s"] * len(keys_list)) if keys_list else ""
 
@@ -111,7 +131,11 @@ async def product_tags_list(
     )
 
 
-@router.get("/product/{product}/{k}", response_model=ProductTag, tags=["Product Tags"])
+@router.get(
+    "/product/{product}/{k}",
+    response_model=ProductTag | list[ProductTag],
+    tags=["Product Tags"],
+)
 async def product_tag(
     user: CurrentUser,
     response: Response,
@@ -122,13 +146,18 @@ async def product_tag(
     """
     Get a specific tag or tag hierarchy on a product
 
-    - /product/xxx/key returns only the requested key
-    - /product/xxx/key* returns the key and subkeys (key:subkey)
+    - /product/xxx/key returns the requested tag as an object if found
+    - /product/xxx/key* returns an array with the matching tag and subkeys (key:subkey)
+    - Both forms return an empty array when no tags match
     """
     k, _v = strip_property_kv(k, None)
-    key = re.sub(r"[^a-z0-9_\:]", "", k)
+    # Keys are stored lowercase. Normalize case instead of stripping
+    # characters, which silently turned e.g. "Color" into "olor" and
+    # "col.or" into "color", returning a different tag than requested.
+    k = k.lower()
     check_owner_user(user, owner, allow_anonymous=True)
     if k[-1:] == "*":
+        key = re.escape(k.rstrip("*"))
         cur, timing = await db.db_exec(
             """
             SELECT json_agg(j)::json FROM(
@@ -148,7 +177,7 @@ async def product_tag(
                 WHERE product = %s AND owner = %s AND k = %s
                 ) as j;
             """,
-            (product, owner, key),
+            (product, owner, k),
         )
     out = await cur.fetchone()
 
@@ -177,6 +206,7 @@ async def product_tag_list_versions(
 
     check_owner_user(user, owner, allow_anonymous=True)
     k, _v = strip_property_kv(k, None)
+    k = k.lower()
     cur, timing = await db.db_exec(
         """
         SELECT json_agg(j)::json FROM(
@@ -222,7 +252,12 @@ async def product_tag_add(
         query, params = db.create_product_tag_req(product_tag)
         cur, _timing = await db.db_exec(query, params)
     except psycopg2.Error as e:
-        error_msg = re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1]
+        if not e.pgerror:
+            _log_db_unavailable(e)
+            return JSONResponse(
+                status_code=503, content={"detail": {"msg": "Database unavailable"}}
+            )
+        error_msg = _pg_error_message(e)
         if "duplicate key value violates unique constraint" in e.pgerror:
             return JSONResponse(
                 status_code=422,
@@ -292,9 +327,12 @@ async def product_tag_update(
         req, params = db.update_product_tag_req(product_tag)
         cur, _timing = await db.db_exec(req, params)
     except psycopg2.Error as e:
+        if not e.pgerror:
+            _log_db_unavailable(e)
+            raise HTTPException(status_code=503, detail="Database unavailable")
         raise HTTPException(
             status_code=422,
-            detail=re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1],
+            detail=_pg_error_message(e),
         )
     # Check if exactly one row was updated
     # Atlease one row will be updated, as version is checked
@@ -321,6 +359,7 @@ async def product_tag_delete(
     """
     check_owner_user(user, owner, allow_anonymous=False)
     k, _v = strip_property_kv(k, None)
+    k = k.lower()
     try:
         # Setting version to 0, this is seen as a reset,
         # while maintaining history in folksonomy_versions
@@ -333,9 +372,12 @@ async def product_tag_delete(
         )
     except psycopg2.Error as e:
         # note: transaction will be rolled back by the middleware
+        if not e.pgerror:
+            _log_db_unavailable(e)
+            raise HTTPException(status_code=503, detail="Database unavailable")
         raise HTTPException(
             status_code=422,
-            detail=re.sub(r".*@@ (.*) @@\n.*$", r"\1", e.pgerror)[:-1],
+            detail=_pg_error_message(e),
         )
     if cur.rowcount != 1:
         raise HTTPException(
@@ -346,7 +388,7 @@ async def product_tag_delete(
         """
         DELETE FROM folksonomy WHERE product = %s AND owner = %s AND k = %s AND version = 0;
         """,
-        (product, owner, k.lower()),
+        (product, owner, k),
     )
     if cur.rowcount == 1:
         return "ok"

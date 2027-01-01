@@ -20,7 +20,7 @@ on:
       - milestoned
       - demilestoned
 
-  pull_request_target:
+  pull_request:
     types:
     - assigned
     - unassigned
@@ -43,6 +43,8 @@ on:
 jobs:
   add-to-project:
     name: Add bugs to the relevant GitHub Projects
+    # fork PRs get no secrets on pull_request, so the PAT is only available for issues and same-repo PRs
+    if: github.event_name == 'issues' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/add-to-project@main
