@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from folksonomy import db, models, settings
 from folksonomy.api import app
+from scripts import seed_dev_data
 
 test_client = TestClient(app)
 access_token = None
@@ -1587,3 +1588,29 @@ async def test_property_rename_normalizes_names_before_resolving_conflicts(
         if not (product == BARCODE_1 and key == old and owner == "")
     )
     assert sorted(await property_rows()) == expected
+
+
+@pytest.mark.asyncio
+async def test_seed_dev_data_is_idempotent(monkeypatch):
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+
+    await seed_dev_data.seed_database()
+    await seed_dev_data.seed_database()
+
+    async with db.transaction():
+        cur, _ = await db.db_exec(
+            """
+            SELECT product, k, v, owner
+            FROM folksonomy
+            WHERE editor = 'dev-seed'
+            """
+        )
+        rows = await cur.fetchall()
+
+    expected = {
+        (item["product"], item["k"], item["v"], "")
+        for item in seed_dev_data.SAMPLE_DATA
+    }
+
+    assert len(rows) == len(seed_dev_data.SAMPLE_DATA)
+    assert set(rows) == expected
