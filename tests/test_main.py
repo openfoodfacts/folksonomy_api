@@ -1383,6 +1383,61 @@ async def test_product_tag_db_error_without_pgerror(
     assert "db.internal" not in response.text
 
 
+@pytest.mark.parametrize(
+    "method,url,kwargs",
+    [
+        (
+            "post",
+            "/product",
+            {"json": {"product": BARCODE_1, "version": 1, "k": "new", "v": "red"}},
+        ),
+        (
+            "put",
+            "/product",
+            {"json": {"product": BARCODE_1, "version": 2, "k": "color", "v": "blue"}},
+        ),
+        ("delete", f"/product/{BARCODE_1}/color", {"params": {"version": 1}}),
+        ("get", f"/product/{BARCODE_1}", {}),
+    ],
+)
+def test_lost_connection(
+    with_sample, auth_tokens, client, monkeypatch, method, url, kwargs
+):
+    """A connection lost during a request returns a 503, and the next one works"""
+    db_exec = db.db_exec
+
+    async def _lost_connection(query, params=()):
+        if "folksonomy" in query:
+            with pytest.raises(psycopg2.Error):
+                await db_exec("SELECT pg_terminate_backend(pg_backend_pid())")
+        return await db_exec(query, params)
+
+    headers = {"Authorization": "Bearer foo__Utest-token"}
+    with monkeypatch.context() as m:
+        m.setattr(db, "db_exec", _lost_connection)
+        response = getattr(client, method)(url, headers=headers, **kwargs)
+    assert response.status_code == 503, response.text
+    assert response.json() == {"detail": {"msg": "Database unavailable"}}
+
+    response = getattr(client, method)(url, headers=headers, **kwargs)
+    assert response.status_code == 200, response.text
+
+
+def test_unreachable_database(client, monkeypatch):
+    """A database that can't be reached returns a 503 without connection details"""
+    monkeypatch.setattr(
+        db,
+        "get_conn",
+        AsyncMock(side_effect=psycopg2.OperationalError("db.internal refused")),
+    )
+    origin = "https://world.openfoodfacts.org"
+    response = client.get("/ping", headers={"Origin": origin})
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"msg": "Database unavailable"}}
+    # browsers can only read the error with the CORS headers
+    assert response.headers["access-control-allow-origin"] == origin
+
+
 @pytest.mark.asyncio
 async def test_product_key_stripped_on_post(auth_tokens, client):
     headers = {"Authorization": "Bearer foo__Utest-token"}
