@@ -7,6 +7,7 @@ import pytest
 import time
 
 import aiohttp
+import psycopg2
 from fastapi.testclient import TestClient
 
 from folksonomy import db, models, settings
@@ -1237,6 +1238,53 @@ async def test_post(with_sample, client, auth_tokens):
     )
     # created
     await check_tag(BARCODE_1, "a-1:b_2:c-3:d_4", v="test", version=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,url,kwargs",
+    [
+        (
+            "post",
+            "/product",
+            {"json": {"product": BARCODE_1, "version": 1, "k": "color", "v": "red"}},
+        ),
+        (
+            "put",
+            "/product",
+            {"json": {"product": BARCODE_1, "version": 1, "k": "color", "v": "red"}},
+        ),
+        (
+            "delete",
+            f"/product/{BARCODE_1}/color",
+            {"params": {"version": 1}},
+        ),
+    ],
+)
+async def test_product_tag_db_error_without_pgerror(
+    auth_tokens, client, monkeypatch, method, url, kwargs
+):
+    """A DB error without pgerror returns a generic 503, not a 500.
+
+    The raw connection error can carry host/port/user details, so it
+    must not leak into the response.
+    """
+    raw_error = 'could not connect to server at "db.internal" (10.0.0.5), port 5432'
+
+    async def _boom(*args, **kwargs):
+        raise psycopg2.OperationalError(raw_error)
+
+    monkeypatch.setattr(db, "db_exec", _boom)
+    headers = {"Authorization": "Bearer foo__Utest-token"}
+
+    response = getattr(client, method)(url, headers=headers, **kwargs)
+    assert response.status_code == 503, (
+        f"{method} with a pgerror-less DB error should return 503, got "
+        f"{response.status_code} {response.text}"
+    )
+    assert "Database unavailable" in response.text
+    assert raw_error not in response.text
+    assert "db.internal" not in response.text
 
 
 @pytest.mark.asyncio
