@@ -1506,6 +1506,76 @@ async def test_auth_by_cookie(fake_authentication, monkeypatch, client):
         )
 
 
+def _auth_server_returning(payload):
+    def fake_post(self, auth_url, data=None, cookies=None):
+        return DummyResponse(200, payload)
+
+    return fake_post
+
+
+def test_auth_by_cookie_stores_server_normalized_user_id(
+    monkeypatch, client, event_loop
+):
+    """The token row must use the user_id the auth server returns.
+
+    The cookie carries the user_id as the client supplied it, so a case
+    variant would otherwise create a second token row for the same user
+    instead of replacing the existing one.
+    """
+    monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
+    monkeypatch.setattr(
+        aiohttp.ClientSession,
+        "post",
+        _auth_server_returning(
+            {"user_id": "caseuser", "user": {"admin": 0, "moderator": 0}}
+        ),
+    )
+    response = client.post(
+        "/auth_by_cookie",
+        headers={"Cookie": "session=user_session&test&user_id&CASEUSER"},
+    )
+    assert response.status_code == 200
+    assert response.json()["access_token"].startswith("caseuser__U")
+    assert len(event_loop.run_until_complete(_auth_entries("caseuser"))) == 1
+    assert event_loop.run_until_complete(_auth_entries("CASEUSER")) == []
+
+
+def test_auth_stores_server_normalized_user_id(monkeypatch, client, event_loop):
+    """Same normalization for the username/password login."""
+    monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
+    monkeypatch.setattr(
+        aiohttp.ClientSession,
+        "post",
+        _auth_server_returning(
+            {"user_id": "formuser", "user": {"admin": 0, "moderator": 0}}
+        ),
+    )
+    response = client.post("/auth", data={"username": "FORMUSER", "password": "test"})
+    assert response.status_code == 200
+    assert response.json()["access_token"].startswith("formuser__U")
+    assert len(event_loop.run_until_complete(_auth_entries("formuser"))) == 1
+    assert event_loop.run_until_complete(_auth_entries("FORMUSER")) == []
+
+
+def test_auth_by_cookie_falls_back_without_server_user_id(
+    monkeypatch, client, event_loop
+):
+    """A response without user_id keeps the cookie value, as before."""
+    monkeypatch.setattr(settings, "AUTH_SERVER", "http://authserver")
+    monkeypatch.setattr(
+        aiohttp.ClientSession,
+        "post",
+        _auth_server_returning({"user": {"admin": 0, "moderator": 0}}),
+    )
+    response = client.post(
+        "/auth_by_cookie",
+        headers={"Cookie": "session=user_session&test&user_id&fallbackuser"},
+    )
+    assert response.status_code == 200
+    assert response.json()["access_token"].startswith("fallbackuser__U")
+    assert len(event_loop.run_until_complete(_auth_entries("fallbackuser"))) == 1
+
+
 @pytest.mark.asyncio
 async def test_auth_by_cookie_non_json_auth_server_response(monkeypatch, client):
     """Issue #384: a non-JSON auth server response (e.g. an HTML error page)

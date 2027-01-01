@@ -28,6 +28,22 @@ def _extract_user_roles(auth_response_data):
     return is_admin, is_moderator, is_user
 
 
+def _normalized_user_id(auth_response_data, supplied_user_id):
+    """User id to store the token under.
+
+    The auth server returns the canonical user_id; the value the client
+    supplied (form username or session cookie) may differ in case, which
+    would otherwise create a second token row for the same user instead
+    of replacing the existing one. Fall back to the supplied value when
+    the response carries no usable user_id.
+    """
+    if isinstance(auth_response_data, dict):
+        server_user_id = auth_response_data.get("user_id")
+        if isinstance(server_user_id, str) and server_user_id:
+            return server_user_id
+    return supplied_user_id
+
+
 def _get_auth_server():
     """
     Get the authentication server URL
@@ -60,7 +76,6 @@ async def authentication(
 
     user_id = form_data.username
     password = form_data.password
-    token = user_id + "__U" + str(uuid.uuid4())
     auth_url = _get_auth_server() + "/cgi/auth.pl"
     auth_data = {"user_id": user_id, "password": password, "body": "1"}
     async with (
@@ -73,6 +88,8 @@ async def authentication(
         except (aiohttp.ContentTypeError, ValueError):
             response_data = {}
     if status_code == 200:
+        user_id = _normalized_user_id(response_data, user_id)
+        token = user_id + "__U" + str(uuid.uuid4())
         is_admin, is_moderator, is_user = _extract_user_roles(response_data)
 
         cur, _timing = await db.db_exec(
@@ -118,7 +135,6 @@ async def authentication_by_cookie(
     try:
         session_data = session.split("&")
         user_id = session_data[session_data.index("user_id") + 1]
-        token = user_id + "__U" + str(uuid.uuid4())
     except (ValueError, IndexError):
         raise HTTPException(status_code=422, detail="Malformed 'session' cookie")
 
@@ -136,6 +152,8 @@ async def authentication_by_cookie(
             auth_data = {}
 
     if status_code == 200:
+        user_id = _normalized_user_id(auth_data, user_id)
+        token = user_id + "__U" + str(uuid.uuid4())
         is_admin, is_moderator, is_user = _extract_user_roles(auth_data)
 
         cur, _timing = await db.db_exec(
