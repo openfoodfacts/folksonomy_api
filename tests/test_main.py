@@ -1587,3 +1587,26 @@ async def test_property_rename_normalizes_names_before_resolving_conflicts(
         if not (product == BARCODE_1 and key == old and owner == "")
     )
     assert sorted(await property_rows()) == expected
+
+
+@pytest.mark.asyncio
+async def test_values_rejects_only_empty_segments(with_sample, client):
+    for query in ["codes=,", "keys=,", "codes=,&keys=,", "codes=%20,%20"]:
+        response = client.get(f"/values?{query}")
+        assert response.status_code == 422, query
+
+
+@pytest.mark.asyncio
+async def test_values_ignores_empty_segments(with_sample, client):
+    response = client.get(f"/values?codes={BARCODE_1},&keys=color,")
+    assert response.status_code == 200
+    assert [(row["product"], row["k"], row["v"]) for row in response.json()] == [
+        (BARCODE_1, "color", "red")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_product_tags_empty_keys_returns_all_keys(with_sample, client):
+    response = client.get(f"/product/{BARCODE_1}?keys=,")
+    assert response.status_code == 200
+    assert sorted(row["k"] for row in response.json()) == ["color", "size"]

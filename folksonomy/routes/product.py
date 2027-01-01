@@ -90,7 +90,9 @@ async def product_tags_list(
     """
 
     check_owner_user(user, owner, allow_anonymous=True)
-    keys_list = [key.strip() for key in keys.split(",")] if keys else None
+    keys_list = (
+        [key.strip() for key in keys.split(",") if key.strip()] if keys else None
+    )
 
     placeholders = ", ".join(["%s"] * len(keys_list)) if keys_list else ""
 
