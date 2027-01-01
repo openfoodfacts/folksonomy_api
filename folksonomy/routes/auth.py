@@ -5,7 +5,7 @@ import uuid
 from typing import Annotated
 
 import aiohttp
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
 from .. import db, settings
@@ -28,29 +28,41 @@ def _extract_user_roles(auth_response_data):
     return is_admin, is_moderator, is_user
 
 
-def _get_auth_server(request: Request):
-    """
-    Get auth server URL from request
+def _normalized_user_id(auth_response_data, supplied_user_id):
+    """User id to store the token under.
 
-    We deduce it by changing part of the request base URL
-    according to FOLKSONOMY_PREFIX and AUTH_PREFIX settings
+    The auth server returns the canonical user_id; the value the client
+    supplied (form username or session cookie) may differ in case, which
+    would otherwise create a second token row for the same user instead
+    of replacing the existing one. Fall back to the supplied value when
+    the response carries no usable user_id.
+    """
+    if isinstance(auth_response_data, dict):
+        server_user_id = auth_response_data.get("user_id")
+        if isinstance(server_user_id, str) and server_user_id:
+            return server_user_id
+    return supplied_user_id
+
+
+def _get_auth_server():
+    """
+    Get the authentication server URL
+
+    It comes from server-side configuration only, never from the request:
+    deriving it from the request base URL (Host header) would let any
+    caller redirect credentials to a server they control and have the
+    roles that server asserts (admin / moderator) trusted.
     """
     # For dev purposes, we can use a static auth server with AUTH_SERVER_STATIC
     # which can be specified in local_settings.py
     if hasattr(settings, "AUTH_SERVER_STATIC") and settings.AUTH_SERVER_STATIC:
         return settings.AUTH_SERVER_STATIC
-    base_url = f"{request.base_url.scheme}://{request.base_url.netloc}"
-    # remove folksonomy prefix and add AUTH prefix
-    base_url = base_url.replace(
-        settings.FOLKSONOMY_PREFIX or "", settings.AUTH_PREFIX or ""
-    )
-    return base_url
+    return settings.AUTH_SERVER
 
 
 @router.post("/auth", response_model=TokenResponse, tags=["Authentication"])
 async def authentication(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
-    request: Request,
     response: Response,
 ):
     """
@@ -64,9 +76,7 @@ async def authentication(
 
     user_id = form_data.username
     password = form_data.password
-    token = user_id + "__U" + str(uuid.uuid4())
-    auth_url = _get_auth_server(request) + "/cgi/auth.pl"
-    print(auth_url)
+    auth_url = _get_auth_server() + "/cgi/auth.pl"
     auth_data = {"user_id": user_id, "password": password, "body": "1"}
     async with (
         aiohttp.ClientSession() as http_session,
@@ -78,6 +88,8 @@ async def authentication(
         except (aiohttp.ContentTypeError, ValueError):
             response_data = {}
     if status_code == 200:
+        user_id = _normalized_user_id(response_data, user_id)
+        token = user_id + "__U" + str(uuid.uuid4())
         is_admin, is_moderator, is_user = _extract_user_roles(response_data)
 
         cur, _timing = await db.db_exec(
@@ -95,20 +107,20 @@ async def authentication(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer", "x-auth-url": auth_url},
+            headers={"WWW-Authenticate": "Bearer"},
         )
     elif status_code == 404:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid auth server: 404",
-            headers={"WWW-Authenticate": "Bearer", "x-auth-url": auth_url},
+            headers={"WWW-Authenticate": "Bearer"},
         )
     raise HTTPException(status_code=500, detail="Server error")
 
 
 @router.post("/auth_by_cookie", response_model=TokenResponse, tags=["Authentication"])
 async def authentication_by_cookie(
-    request: Request, response: Response, session: str | None = Cookie(None)
+    response: Response, session: str | None = Cookie(None)
 ):
     """
     Authentication: provide Open Food Facts session cookie and get a bearer token in return
@@ -123,21 +135,25 @@ async def authentication_by_cookie(
     try:
         session_data = session.split("&")
         user_id = session_data[session_data.index("user_id") + 1]
-        token = user_id + "__U" + str(uuid.uuid4())
     except (ValueError, IndexError):
         raise HTTPException(status_code=422, detail="Malformed 'session' cookie")
 
-    auth_url = _get_auth_server(request) + "/cgi/auth.pl"
+    auth_url = _get_auth_server() + "/cgi/auth.pl"
     async with (
         aiohttp.ClientSession() as http_session,
         http_session.post(
             auth_url, cookies={"session": session}, data={"body": "1"}
         ) as resp,
     ):
-        auth_data = await resp.json()
         status_code = resp.status
+        try:
+            auth_data = await resp.json()
+        except (aiohttp.ContentTypeError, ValueError):
+            auth_data = {}
 
     if status_code == 200:
+        user_id = _normalized_user_id(auth_data, user_id)
+        token = user_id + "__U" + str(uuid.uuid4())
         is_admin, is_moderator, is_user = _extract_user_roles(auth_data)
 
         cur, _timing = await db.db_exec(
